@@ -24,6 +24,7 @@ const DEFAULT_LEAK_PATTERNS = [
   { label: 'Linux home path', regex: /(?:^|[\s"'`(=:,;])(\/home\/[A-Za-z_][A-Za-z0-9_.-]*)/ },
   { label: 'Windows home path', regex: /C:\\Users\\[A-Za-z_][A-Za-z0-9_.-]*/ },
   { label: 'Linear workspace URL', regex: /linear\.app\// },
+  { label: 'Linear issue key', regex: /\bQQK-\d+\b/ },
   { label: 'OpenChamber reference', regex: /\bOpenChamber\b/ },
   { label: 'T3 Code reference', regex: /\bT3 Code\b/ },
 ];

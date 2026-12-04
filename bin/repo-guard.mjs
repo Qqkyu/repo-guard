@@ -7,11 +7,10 @@ function printHelp() {
       'Usage: repo-guard [options]',
       '',
       'Options:',
-      '  --root <dir>        Repository directory to check (default: cwd)',
-      '  --config <path>     Path to repo-guard.json (default: <root>/repo-guard.json)',
-      '  --no-local-config   Ignore ~/.config/repo-guard.json local overlay',
-      '  --json              Print machine-readable JSON output',
-      '  -h, --help          Show this help message',
+      '  --root <dir>     Repository directory to check (default: cwd)',
+      '  --config <path>  Path to repo-guard.json (default: <root>/repo-guard.json)',
+      '  --json           Print machine-readable JSON output',
+      '  -h, --help       Show this help message',
       '',
     ].join('\n'),
   );
@@ -21,7 +20,6 @@ function parseArgs(argv) {
   const opts = {
     rootDir: process.cwd(),
     configPath: undefined,
-    useLocalConfig: true,
     json: false,
     help: false,
   };
@@ -32,8 +30,6 @@ function parseArgs(argv) {
       opts.help = true;
     } else if (arg === '--json') {
       opts.json = true;
-    } else if (arg === '--no-local-config') {
-      opts.useLocalConfig = false;
     } else if (arg === '--root') {
       const value = argv[++i];
       if (!value) throw new Error('Missing value for --root');
@@ -60,7 +56,6 @@ try {
   const result = runChecks({
     rootDir: opts.rootDir,
     configPath: opts.configPath,
-    useLocalConfig: opts.useLocalConfig,
   });
 
   if (opts.json) {

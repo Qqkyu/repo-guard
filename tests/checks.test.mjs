@@ -64,7 +64,7 @@ test('clean repository passes all four checks', () => {
   });
 
   try {
-    const result = runChecks({ rootDir: dir, useLocalConfig: false });
+    const result = runChecks({ rootDir: dir });
     assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -80,7 +80,7 @@ test('red test: no-comments fails on JS, CSS, Astro, and Python comments', () =>
   });
 
   try {
-    const result = runChecks({ rootDir: dir, useLocalConfig: false });
+    const result = runChecks({ rootDir: dir });
     assert.equal(result.ok, false);
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
@@ -107,7 +107,7 @@ test('red test: no-dated-files fails on dated docs/tests and honors allowlist', 
   });
 
   try {
-    const result = runChecks({ rootDir: dir, useLocalConfig: false });
+    const result = runChecks({ rootDir: dir });
     assert.equal(result.ok, false);
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
@@ -121,7 +121,7 @@ test('red test: no-dated-files fails on dated docs/tests and honors allowlist', 
   }
 });
 
-test('red test: no-personal-leaks catches forbidden paths, generic leaks, and local overlay patterns', () => {
+test('red test: no-personal-leaks catches forbidden paths, built-in patterns, and extraPatterns', () => {
   const dir = makeTempRepo({
     'docs/agent-notes.md': '# notes\n',
     'docs/HANDOFF.md': '# handoff\n',
@@ -129,42 +129,26 @@ test('red test: no-personal-leaks catches forbidden paths, generic leaks, and lo
     '.impeccable/shot.md': '# shot\n',
     'src/leak.ts': 'export const p = "/Users/alice/dev/app";\n',
     'README.md': 'Tracked at https://linear.app/acme/issue/ABC-12\n',
-    'docs/note.md': 'Refers to ABC-99\n',
+    'docs/ticket.md': 'See QQK-42\n',
+    'docs/note.md': 'Refers to SECRET_TOKEN_X\n',
     'assets/blob.bin': Buffer.from([0, 1, 2, 3, 4]),
-  });
-  const localCfg = join(dir, '.local-overlay.json');
-  writeFileSync(
-    localCfg,
-    JSON.stringify({
-      personalLeaks: { extraPatterns: ['\\bABC-\\d+\\b'] },
+    'repo-guard.json': JSON.stringify({
+      personalLeaks: { extraPatterns: ['SECRET_TOKEN_X'] },
     }),
-  );
+  });
 
   try {
-    const withLocal = runChecks({
-      rootDir: dir,
-      useLocalConfig: true,
-      localConfigPath: localCfg,
-    });
-    assert.equal(withLocal.ok, false);
-    const files = new Set(withLocal.violations.map((v) => v.file));
+    const res = runChecks({ rootDir: dir });
+    assert.equal(res.ok, false);
+    const files = new Set(res.violations.map((v) => v.file));
     assert.ok(files.has('docs/agent-notes.md'));
     assert.ok(files.has('docs/HANDOFF.md'));
     assert.ok(files.has('.agents/council/decisions.md'));
     assert.ok(files.has('.impeccable/shot.md'));
     assert.ok(files.has('src/leak.ts'));
     assert.ok(files.has('README.md'));
+    assert.ok(files.has('docs/ticket.md'));
     assert.ok(files.has('docs/note.md'));
-
-    const withoutLocal = runChecks({
-      rootDir: dir,
-      useLocalConfig: false,
-      localConfigPath: localCfg,
-    });
-    assert.equal(
-      withoutLocal.violations.some((v) => v.file === 'docs/note.md'),
-      false,
-    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -179,7 +163,7 @@ test('red test: thin-agents-md fails on root AGENTS.md, nested AGENTS.md, and CL
   });
 
   try {
-    const result = runChecks({ rootDir: dir, useLocalConfig: false });
+    const result = runChecks({ rootDir: dir });
     assert.equal(result.ok, false);
     const rules = result.violations.filter((v) => v.rule === 'thin-agents-md');
     assert.equal(rules.length, 4);
@@ -195,12 +179,12 @@ test('red test: thin-agents-md fails on root AGENTS.md, nested AGENTS.md, and CL
 test('CLI exit codes: 0 on pass, 1 on violation, 2 on bad usage or config', () => {
   const dir = makeTempRepo({ 'src/ok.js': 'export const a = 1;\n' });
   try {
-    const okRes = runCli(['--root', dir, '--no-local-config', '--json'], dir);
+    const okRes = runCli(['--root', dir, '--json'], dir);
     assert.equal(okRes.status, 0);
     assert.equal(JSON.parse(okRes.stdout).ok, true);
 
     writeFileSync(join(dir, 'src/bad.js'), 'const x = 1; // bad\n');
-    const failRes = runCli(['--root', dir, '--no-local-config'], dir);
+    const failRes = runCli(['--root', dir], dir);
     assert.equal(failRes.status, 1);
     assert.match(failRes.stderr, /\[no-comments\]/);
 

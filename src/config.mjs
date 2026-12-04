@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 
 export const DEFAULT_CONFIG = {
@@ -112,7 +111,7 @@ function mergeList(base, extra) {
   return [...new Set([...base, ...extra])];
 }
 
-export function loadConfig({ rootDir, configPath, useLocalConfig = true, localConfigPath } = {}) {
+export function loadConfig({ rootDir, configPath } = {}) {
   const repoConfigFile = configPath
     ? resolve(rootDir, configPath)
     : resolve(rootDir, 'repo-guard.json');
@@ -127,15 +126,6 @@ export function loadConfig({ rootDir, configPath, useLocalConfig = true, localCo
   } else if (existsSync(repoConfigFile)) {
     repoRaw = readJsonFile(repoConfigFile);
     validateConfigShape(repoRaw, repoConfigFile);
-  }
-
-  let localRaw = {};
-  if (useLocalConfig) {
-    const resolvedLocal = localConfigPath ?? resolve(homedir(), '.config/repo-guard.json');
-    if (existsSync(resolvedLocal)) {
-      localRaw = readJsonFile(resolvedLocal);
-      validateConfigShape(localRaw, resolvedLocal);
-    }
   }
 
   return {
@@ -155,12 +145,12 @@ export function loadConfig({ rootDir, configPath, useLocalConfig = true, localCo
       enabled: repoRaw.personalLeaks?.enabled ?? DEFAULT_CONFIG.personalLeaks.enabled,
       ignore: mergeList(DEFAULT_CONFIG.personalLeaks.ignore, repoRaw.personalLeaks?.ignore),
       forbiddenPaths: mergeList(
-        mergeList(DEFAULT_CONFIG.personalLeaks.forbiddenPaths, repoRaw.personalLeaks?.forbiddenPaths),
-        localRaw.personalLeaks?.forbiddenPaths,
+        DEFAULT_CONFIG.personalLeaks.forbiddenPaths,
+        repoRaw.personalLeaks?.forbiddenPaths,
       ),
       extraPatterns: mergeList(
-        mergeList(DEFAULT_CONFIG.personalLeaks.extraPatterns, repoRaw.personalLeaks?.extraPatterns),
-        localRaw.personalLeaks?.extraPatterns,
+        DEFAULT_CONFIG.personalLeaks.extraPatterns,
+        repoRaw.personalLeaks?.extraPatterns,
       ),
     },
     agentsMd: {

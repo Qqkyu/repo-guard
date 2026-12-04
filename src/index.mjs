@@ -46,18 +46,11 @@ export function listRepositoryFiles(rootDir) {
   return walkFiles(resolvedRoot, resolvedRoot);
 }
 
-export function runChecks({
-  rootDir = process.cwd(),
-  configPath,
-  useLocalConfig = true,
-  localConfigPath,
-} = {}) {
+export function runChecks({ rootDir = process.cwd(), configPath } = {}) {
   const resolvedRoot = resolve(rootDir);
   const config = loadConfig({
     rootDir: resolvedRoot,
     configPath,
-    useLocalConfig,
-    localConfigPath,
   });
   const globalIgnore = compileGlobs(config.ignore);
   const files = listRepositoryFiles(resolvedRoot).filter((file) => !matchesAny(file, globalIgnore));
