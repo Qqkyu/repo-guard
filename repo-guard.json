@@ -1,0 +1,10 @@
+{
+  "personalLeaks": {
+    "ignore": [
+      "README.md",
+      "src/checks.mjs",
+      "src/config.mjs",
+      "tests/**"
+    ]
+  }
+}

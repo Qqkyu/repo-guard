@@ -1,0 +1,246 @@
+import { readFileSync } from 'node:fs';
+import { extname, resolve } from 'node:path';
+import { compileGlobs, matchesAny, normalizePath } from './glob.mjs';
+import {
+  findAstroComments,
+  findCssComments,
+  findJsComments,
+  findPythonComments,
+  lineNumberAt,
+} from './scanners.mjs';
+
+const OWNER_APPROVAL_RE = /approved by the owner on \d{4}-\d{2}-\d{2}/i;
+
+const JS_DIRECTIVE_RE =
+  /^[\s*]*(?:eslint-(?:disable|enable)\b|eslint\s|global\s|@ts-(?:expect-error|ignore|nocheck|check)\b|@jest-environment\b|@vitest-environment\b|\/\s*<reference\b|prettier-ignore\b|biome-ignore\b|oxlint-disable\b|(?:istanbul|c8|v8)\s+ignore\b|vite-ignore\b|webpack(?:ChunkName|Ignore)\b)/;
+
+const PY_DIRECTIVE_RE =
+  /^\s*(?:noqa\b|type:\s*ignore\b|pylint:|pyright:|mypy:|fmt:\s*(?:off|on)\b|pragma:\s*no\s+cover\b|ruff:|isort:|-\*-\s*coding:|coding[:=])/i;
+
+const DATED_FILENAME_RE = /(?:^|[/_.-])202[4-9](?:[-_]?\d{2}){2}(?:$|[/_.-T])/;
+
+const DEFAULT_LEAK_PATTERNS = [
+  { label: 'macOS home path', regex: /(?:^|[\s"'`(=:,;])(\/Users\/[A-Za-z_][A-Za-z0-9_.-]*)/ },
+  { label: 'Linux home path', regex: /(?:^|[\s"'`(=:,;])(\/home\/[A-Za-z_][A-Za-z0-9_.-]*)/ },
+  { label: 'Windows home path', regex: /C:\\Users\\[A-Za-z_][A-Za-z0-9_.-]*/ },
+  { label: 'Linear workspace URL', regex: /linear\.app\// },
+  { label: 'OpenChamber reference', regex: /\bOpenChamber\b/ },
+  { label: 'T3 Code reference', regex: /\bT3 Code\b/ },
+];
+
+const BINARY_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.pdf',
+  '.zip',
+  '.gz',
+  '.tar',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.mp3',
+  '.mp4',
+  '.m4a',
+  '.wav',
+  '.ogg',
+  '.mov',
+  '.xlsx',
+  '.xls',
+  '.sqlite',
+  '.db',
+  '.bin',
+  '.wasm',
+]);
+
+function readTextFileSafe(fullPath) {
+  const buf = readFileSync(fullPath);
+  const sampleLen = Math.min(buf.length, 4096);
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) return null;
+  }
+  return buf.toString('utf8');
+}
+
+function scanCommentsForExt(source, ext) {
+  if (ext === '.py') return { hits: findPythonComments(source), directiveRe: PY_DIRECTIVE_RE };
+  if (ext === '.astro') return { hits: findAstroComments(source), directiveRe: JS_DIRECTIVE_RE };
+  if (ext === '.css') {
+    return {
+      hits: findCssComments(source, { allowLineComments: false }),
+      directiveRe: JS_DIRECTIVE_RE,
+    };
+  }
+  if (ext === '.scss') {
+    return {
+      hits: findCssComments(source, { allowLineComments: true }),
+      directiveRe: JS_DIRECTIVE_RE,
+    };
+  }
+  const jsx = ext === '.jsx' || ext === '.tsx';
+  return { hits: findJsComments(source, { jsx }), directiveRe: JS_DIRECTIVE_RE };
+}
+
+export function checkComments(files, rootDir, config) {
+  if (!config.comments.enabled) return [];
+  const violations = [];
+  const allowedExts = new Set(config.comments.extensions.map((e) => e.toLowerCase()));
+  const ignored = compileGlobs(config.comments.ignore);
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (matchesAny(rel, ignored)) continue;
+    const ext = extname(rel).toLowerCase();
+    if (!allowedExts.has(ext)) continue;
+
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+
+    const { hits, directiveRe } = scanCommentsForExt(source, ext);
+    let approvedNextLine = -1;
+
+    for (const hit of hits) {
+      if (OWNER_APPROVAL_RE.test(hit.body)) {
+        approvedNextLine = hit.line + 1;
+        continue;
+      }
+      if (hit.line === approvedNextLine) {
+        continue;
+      }
+      if (directiveRe.test(hit.body)) {
+        continue;
+      }
+      violations.push({
+        rule: 'no-comments',
+        file: rel,
+        line: hit.line,
+        message:
+          'Remove this code comment and put the reason in the commit message (or get owner approval with "approved by the owner on YYYY-MM-DD").',
+      });
+    }
+  }
+
+  return violations;
+}
+
+export function checkDatedFiles(files, config) {
+  if (!config.datedFiles.enabled) return [];
+  const violations = [];
+  const allowGlobs = compileGlobs(config.datedFiles.allow);
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (matchesAny(rel, allowGlobs)) continue;
+    if (DATED_FILENAME_RE.test(rel)) {
+      violations.push({
+        rule: 'no-dated-files',
+        file: rel,
+        line: 1,
+        message:
+          'Avoid dated filenames in the repository. Put one-off proofs/audits in PR or issue comments, or allowlist legitimate fixtures under datedFiles.allow in repo-guard.json.',
+      });
+    }
+  }
+
+  return violations;
+}
+
+export function checkPersonalLeaks(files, rootDir, config) {
+  if (!config.personalLeaks.enabled) return [];
+  const violations = [];
+  const ignored = compileGlobs(config.personalLeaks.ignore);
+  const forbiddenPaths = compileGlobs(config.personalLeaks.forbiddenPaths);
+
+  const extraPatterns = config.personalLeaks.extraPatterns.map((pattern) => {
+    try {
+      return { label: `pattern /${pattern}/`, regex: new RegExp(pattern) };
+    } catch (err) {
+      throw new Error(`Invalid regex in personalLeaks.extraPatterns ("${pattern}"): ${err.message}`);
+    }
+  });
+  const patterns = [...DEFAULT_LEAK_PATTERNS, ...extraPatterns];
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (matchesAny(rel, ignored)) continue;
+
+    if (matchesAny(rel, forbiddenPaths)) {
+      violations.push({
+        rule: 'no-personal-leaks',
+        file: rel,
+        line: 1,
+        message:
+          'Remove personal/agent-ops files from the product repository (keep scratch in /tmp and product rules in PRODUCT.md, DESIGN.md, or code).',
+      });
+      continue;
+    }
+
+    const ext = extname(rel).toLowerCase();
+    if (BINARY_EXTS.has(ext)) continue;
+
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+
+    for (const { label, regex } of patterns) {
+      const match = regex.exec(source);
+      if (match) {
+        const snippet = match[1] ?? match[0];
+        violations.push({
+          rule: 'no-personal-leaks',
+          file: rel,
+          line: lineNumberAt(source, match.index),
+          message: `Found ${label} ("${snippet}"). Remove personal or local-machine references from repository files.`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+export function checkAgentsMd(files, rootDir, config) {
+  if (!config.agentsMd.enabled) return [];
+  const violations = [];
+  const targetGlobs = compileGlobs(config.agentsMd.paths);
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (!matchesAny(rel, targetGlobs)) continue;
+
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+
+    const lines = source.split(/\r?\n/);
+    const effectiveLineCount = lines.length > 0 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+
+    if (effectiveLineCount > config.agentsMd.maxLines) {
+      violations.push({
+        rule: 'thin-agents-md',
+        file: rel,
+        line: config.agentsMd.maxLines + 1,
+        message: `AGENTS.md has ${effectiveLineCount} lines (limit: ${config.agentsMd.maxLines}). Move technical details into code, scripts, or tests and keep AGENTS.md to repo process only.`,
+      });
+    }
+
+    if (config.agentsMd.forbidCodeBlocks) {
+      for (let i = 0; i < lines.length; i++) {
+        if (/^\s*```/.test(lines[i])) {
+          violations.push({
+            rule: 'thin-agents-md',
+            file: rel,
+            line: i + 1,
+            message:
+              'Remove fenced code blocks from AGENTS.md. Keep CLI commands and recipes in package.json, scripts, or README.md.',
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  return violations;
+}
