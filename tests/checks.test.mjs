@@ -124,9 +124,16 @@ test('red test: no-dated-files fails on dated docs/tests and honors allowlist', 
 test('red test: no-personal-leaks catches forbidden paths, built-in patterns, and extraPatterns', () => {
   const dir = makeTempRepo({
     'docs/agent-notes.md': '# notes\n',
+    'cards/docs/agent-notes/general.md': '# card notes\n',
     'docs/HANDOFF.md': '# handoff\n',
+    'docs/handoff/setup.md': '# setup handoff\n',
     '.agents/council/decisions.md': '# decisions\n',
+    'e2e/council/capture.spec.ts': 'export const c = 1;\n',
     '.impeccable/shot.md': '# shot\n',
+    'docs/research/competitors.md': '# research\n',
+    'docs/audits/launch.md': '# audit\n',
+    'docs/plans/v2.md': '# plan\n',
+    'research_notes/dump.md': '# dump\n',
     'src/leak.ts': 'export const p = "/Users/alice/dev/app";\n',
     'README.md': 'Tracked at https://linear.app/acme/issue/ABC-12\n',
     'docs/ticket.md': 'See QQK-42\n',
@@ -141,14 +148,25 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, an
     const res = runChecks({ rootDir: dir });
     assert.equal(res.ok, false);
     const files = new Set(res.violations.map((v) => v.file));
-    assert.ok(files.has('docs/agent-notes.md'));
-    assert.ok(files.has('docs/HANDOFF.md'));
-    assert.ok(files.has('.agents/council/decisions.md'));
-    assert.ok(files.has('.impeccable/shot.md'));
-    assert.ok(files.has('src/leak.ts'));
-    assert.ok(files.has('README.md'));
-    assert.ok(files.has('docs/ticket.md'));
-    assert.ok(files.has('docs/note.md'));
+    for (const expected of [
+      'docs/agent-notes.md',
+      'cards/docs/agent-notes/general.md',
+      'docs/HANDOFF.md',
+      'docs/handoff/setup.md',
+      '.agents/council/decisions.md',
+      'e2e/council/capture.spec.ts',
+      '.impeccable/shot.md',
+      'docs/research/competitors.md',
+      'docs/audits/launch.md',
+      'docs/plans/v2.md',
+      'research_notes/dump.md',
+      'src/leak.ts',
+      'README.md',
+      'docs/ticket.md',
+      'docs/note.md',
+    ]) {
+      assert.ok(files.has(expected), `Expected violation for ${expected}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
