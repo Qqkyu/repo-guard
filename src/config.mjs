@@ -35,7 +35,7 @@ export const DEFAULT_CONFIG = {
   },
   agentsMd: {
     enabled: true,
-    paths: ['AGENTS.md'],
+    paths: ['**/AGENTS.md', '**/CLAUDE.md'],
     maxLines: 30,
     forbidCodeBlocks: true,
   },

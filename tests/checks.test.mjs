@@ -170,17 +170,23 @@ test('red test: no-personal-leaks catches forbidden paths, generic leaks, and lo
   }
 });
 
-test('red test: thin-agents-md fails on long file and fenced code blocks', () => {
+test('red test: thin-agents-md fails on root AGENTS.md, nested AGENTS.md, and CLAUDE.md', () => {
   const longBody = Array.from({ length: 35 }, (_, idx) => `- Rule ${idx + 1}`).join('\n');
   const dir = makeTempRepo({
     'AGENTS.md': `${longBody}\n\`\`\`bash\nnpm test\n\`\`\`\n`,
+    'CLAUDE.md': '# Guide\n```sh\nnpm run build\n```\n',
+    'packages/sub/AGENTS.md': `${longBody}\n`,
   });
 
   try {
     const result = runChecks({ rootDir: dir, useLocalConfig: false });
     assert.equal(result.ok, false);
     const rules = result.violations.filter((v) => v.rule === 'thin-agents-md');
-    assert.equal(rules.length, 2);
+    assert.equal(rules.length, 4);
+    assert.deepEqual(
+      [...new Set(rules.map((v) => v.file))].sort(),
+      ['AGENTS.md', 'CLAUDE.md', 'packages/sub/AGENTS.md'],
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

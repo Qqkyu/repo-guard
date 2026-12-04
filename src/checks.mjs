@@ -222,7 +222,7 @@ export function checkAgentsMd(files, rootDir, config) {
         rule: 'thin-agents-md',
         file: rel,
         line: config.agentsMd.maxLines + 1,
-        message: `AGENTS.md has ${effectiveLineCount} lines (limit: ${config.agentsMd.maxLines}). Move technical details into code, scripts, or tests and keep AGENTS.md to repo process only.`,
+        message: `${rel} has ${effectiveLineCount} lines (limit: ${config.agentsMd.maxLines}). Move technical details into code, scripts, or tests and keep agent rule files to repo process only.`,
       });
     }
 
@@ -233,8 +233,7 @@ export function checkAgentsMd(files, rootDir, config) {
             rule: 'thin-agents-md',
             file: rel,
             line: i + 1,
-            message:
-              'Remove fenced code blocks from AGENTS.md. Keep CLI commands and recipes in package.json, scripts, or README.md.',
+            message: `Remove fenced code blocks from ${rel}. Keep CLI commands and recipes in package.json, scripts, or README.md.`,
           });
           break;
         }
