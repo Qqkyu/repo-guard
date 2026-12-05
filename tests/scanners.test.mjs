@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  detectShebangExt,
   findAstroComments,
   findCssComments,
   findJsComments,
   findPythonComments,
   findShellComments,
+  findYamlComments,
 } from '../src/scanners.mjs';
 
 test('findJsComments ignores strings, templates, regexes, and shebangs', () => {
@@ -94,12 +96,13 @@ test('findPythonComments ignores strings and shebangs and catches hash comments'
     'b = """',
     '# still inside triple quotes',
     '"""',
+    'd = f"outer {"# nested quote in f-string"} tail"',
     'c = 1  # real comment',
   ].join('\n');
 
   const hits = findPythonComments(py);
   assert.equal(hits.length, 1);
-  assert.equal(hits[0].line, 6);
+  assert.equal(hits[0].line, 7);
 });
 
 test('findShellComments ignores shebangs, strings, parameter lengths, and mid-word hashes', () => {
@@ -118,5 +121,119 @@ test('findShellComments ignores shebangs, strings, parameter lengths, and mid-wo
   assert.deepEqual(
     hits.map((h) => h.line),
     [7, 8],
+  );
+});
+
+test('detectShebangExt maps shell, python, and js shebangs and ignores others', () => {
+  assert.equal(detectShebangExt('#!/usr/bin/env bash\necho hi\n'), '.sh');
+  assert.equal(detectShebangExt('#!/bin/sh -eu\n'), '.sh');
+  assert.equal(detectShebangExt('#!/usr/bin/env -S zsh -e\n'), '.sh');
+  assert.equal(detectShebangExt('#!/usr/bin/env python3\n'), '.py');
+  assert.equal(detectShebangExt('#!/usr/bin/python3.12\n'), '.py');
+  assert.equal(detectShebangExt('#!/usr/bin/env -S FOO=1 node\n'), '.js');
+  assert.equal(detectShebangExt('#!/usr/bin/env bun\n'), '.js');
+  assert.equal(detectShebangExt('#!/usr/bin/env ruby\n'), null);
+  assert.equal(detectShebangExt('echo no shebang\n'), null);
+});
+
+test('findPythonComments detects module, class, and function docstrings without false positives', () => {
+  const py = [
+    '#!/usr/bin/env python3',
+    '"""Module docstring."""',
+    '',
+    'class Widget:',
+    '    """Class docstring."""',
+    '    def compute(',
+    '        self,',
+    '        x: int,',
+    '        y: dict[str, int] = {"a:b": 1},',
+    '    ) -> str:',
+    '        """Method docstring."""',
+    '        return "not a docstring"',
+    '',
+    '    async def run(self):',
+    '        r"""Raw docstring."""',
+    '        "not a docstring".upper()',
+    '        return 1',
+    '',
+    'def inline(): "Single-line docstring."; return 1',
+    '',
+    'def clean():',
+    '    "a" + "b"',
+    '    f"formatted"',
+    '    b"bytes"',
+    '    if True:',
+    '        "inside if"',
+    '    return 1',
+  ].join('\n');
+
+  const hits = findPythonComments(py);
+  assert.deepEqual(
+    hits.map((h) => [h.line, h.kind]),
+    [
+      [2, 'docstring'],
+      [5, 'docstring'],
+      [11, 'docstring'],
+      [15, 'docstring'],
+      [19, 'docstring'],
+    ],
+  );
+
+  assert.deepEqual(findPythonComments(py, { docstrings: false }), []);
+});
+
+test('findPythonComments skips module docstring when __doc__ is referenced in code', () => {
+  const cli = [
+    '"""CLI usage text."""',
+    'import sys',
+    '',
+    'def helper():',
+    '    """Function docstring still caught."""',
+    '    return 1',
+    '',
+    'def main():',
+    '    sys.exit(__doc__)',
+  ].join('\n');
+
+  const hits = findPythonComments(cli);
+  assert.deepEqual(
+    hits.map((h) => [h.line, h.kind]),
+    [[5, 'docstring']],
+  );
+
+  const fakeDocInString = [
+    '"""Module docstring."""',
+    'x = "__doc__"',
+  ].join('\n');
+  assert.deepEqual(
+    findPythonComments(fakeDocInString).map((h) => h.line),
+    [1],
+  );
+});
+
+test('findYamlComments detects YAML comments while ignoring strings, apostrophes, URLs, and block scalars', () => {
+  const yaml = [
+    '# full-line comment',
+    'appId: com.example.app',
+    'url: https://example.com#section',
+    'quoted: "# not a comment"',
+    "single: '# also not a comment'",
+    "apostrophe: Time's up! # real trailing comment",
+    'steps:',
+    '  - name: Build',
+    '    run: | # header comment',
+    '      echo "# inside block scalar"',
+    '      # still inside block scalar',
+    '  - name: Test',
+    '    script: >-',
+    '      # folded block scalar content',
+    '  - name: Done',
+    '    # indented comment',
+  ].join('\n');
+
+  const hits = findYamlComments(yaml);
+  assert.deepEqual(
+    hits.map((h) => h.line),
+    [1, 6, 9, 16],
   );
 });

@@ -2,15 +2,15 @@ import { readFileSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { compileGlobs, matchesAny, normalizePath } from './glob.mjs';
 import {
+  detectShebangExt,
   findAstroComments,
   findCssComments,
   findJsComments,
   findPythonComments,
   findShellComments,
+  findYamlComments,
   lineNumberAt,
 } from './scanners.mjs';
-
-const OWNER_APPROVAL_RE = /approved by the owner on \d{4}-\d{2}-\d{2}/i;
 
 const JS_DIRECTIVE_RE =
   /^[\s*]*(?:eslint-(?:disable|enable)\b|eslint\s|global\s|@ts-(?:expect-error|ignore|nocheck|check)\b|@jest-environment\b|@vitest-environment\b|\/\s*<reference\b|prettier-ignore\b|biome-ignore\b|oxlint-disable\b|(?:istanbul|c8|v8)\s+ignore\b|vite-ignore\b|webpack(?:ChunkName|Ignore)\b)/;
@@ -19,6 +19,8 @@ const PY_DIRECTIVE_RE =
   /^\s*(?:noqa\b|type:\s*ignore\b|pylint:|pyright:|mypy:|fmt:\s*(?:off|on)\b|pragma:\s*no\s+cover\b|ruff:|isort:|-\*-\s*coding:|coding[:=])/i;
 
 const SH_DIRECTIVE_RE = /^\s*shellcheck\b/i;
+
+const YAML_DIRECTIVE_RE = /^\s*(?:yaml-language-server:|yamllint\b|prettier-ignore\b)/i;
 
 const DATED_FILENAME_RE = /(?:^|[/_.-])202[4-9](?:[-_]?\d{2}){2}(?:$|[/_.-T])/;
 
@@ -69,9 +71,17 @@ function readTextFileSafe(fullPath) {
   return buf.toString('utf8');
 }
 
-function scanCommentsForExt(source, ext) {
-  if (ext === '.py') return { hits: findPythonComments(source), directiveRe: PY_DIRECTIVE_RE };
+function scanCommentsForExt(source, ext, config) {
+  if (ext === '.py') {
+    return {
+      hits: findPythonComments(source, { docstrings: config.comments.pythonDocstrings }),
+      directiveRe: PY_DIRECTIVE_RE,
+    };
+  }
   if (ext === '.sh') return { hits: findShellComments(source), directiveRe: SH_DIRECTIVE_RE };
+  if (ext === '.yml' || ext === '.yaml') {
+    return { hits: findYamlComments(source), directiveRe: YAML_DIRECTIVE_RE };
+  }
   if (ext === '.astro') return { hits: findAstroComments(source), directiveRe: JS_DIRECTIVE_RE };
   if (ext === '.css') {
     return {
@@ -89,33 +99,66 @@ function scanCommentsForExt(source, ext) {
   return { hits: findJsComments(source, { jsx }), directiveRe: JS_DIRECTIVE_RE };
 }
 
+function normalizeCommentText(value) {
+  return value.replace(/\r\n/g, '\n').trim();
+}
+
+function buildCommentAllowMap(entries) {
+  const map = new Map();
+  for (const entry of entries ?? []) {
+    const file = normalizePath(entry.file);
+    let set = map.get(file);
+    if (!set) {
+      set = new Set();
+      map.set(file, set);
+    }
+    set.add(normalizeCommentText(entry.text));
+  }
+  return map;
+}
+
 export function checkComments(files, rootDir, config) {
   if (!config.comments.enabled) return [];
   const violations = [];
-  const allowedExts = new Set(config.comments.extensions.map((e) => e.toLowerCase()));
+  const allowedExts = new Set(
+    [...config.comments.extensions, ...(config.comments.extraExtensions ?? [])].map((e) =>
+      e.toLowerCase(),
+    ),
+  );
   const ignored = compileGlobs(config.comments.ignore);
+  const allowedByFile = buildCommentAllowMap(config.comments.allow);
 
   for (const file of files) {
     const rel = normalizePath(file);
     if (matchesAny(rel, ignored)) continue;
-    const ext = extname(rel).toLowerCase();
-    if (!allowedExts.has(ext)) continue;
+    let ext = extname(rel).toLowerCase();
+    let source = null;
 
-    const source = readTextFileSafe(resolve(rootDir, rel));
-    if (source === null) continue;
+    if (allowedExts.has(ext)) {
+      source = readTextFileSafe(resolve(rootDir, rel));
+      if (source === null) continue;
+    } else if (ext === '' && config.comments.checkShebangs) {
+      source = readTextFileSafe(resolve(rootDir, rel));
+      if (source === null) continue;
+      const shebangExt = detectShebangExt(source);
+      if (!shebangExt || !allowedExts.has(shebangExt)) continue;
+      ext = shebangExt;
+    } else {
+      continue;
+    }
 
-    const { hits, directiveRe } = scanCommentsForExt(source, ext);
-    let approvedNextLine = -1;
+    const { hits, directiveRe } = scanCommentsForExt(source, ext, config);
+    const allowedTexts = allowedByFile.get(rel);
 
     for (const hit of hits) {
-      if (OWNER_APPROVAL_RE.test(hit.body)) {
-        approvedNextLine = hit.line + 1;
+      if (hit.kind !== 'docstring' && directiveRe.test(hit.body)) {
         continue;
       }
-      if (hit.line === approvedNextLine) {
-        continue;
-      }
-      if (directiveRe.test(hit.body)) {
+      if (
+        allowedTexts &&
+        (allowedTexts.has(normalizeCommentText(hit.body)) ||
+          allowedTexts.has(normalizeCommentText(hit.text)))
+      ) {
         continue;
       }
       violations.push({
@@ -123,7 +166,9 @@ export function checkComments(files, rootDir, config) {
         file: rel,
         line: hit.line,
         message:
-          'Remove this code comment and put the reason in the commit message (or get owner approval with "approved by the owner on YYYY-MM-DD").',
+          hit.kind === 'docstring'
+            ? 'Remove this Python docstring and put the reason in the commit message (or reference __doc__ for CLI help, or add it to comments.allow in repo-guard.json).'
+            : 'Remove this code comment and put the reason in the commit message (or add it to comments.allow in repo-guard.json).',
       });
     }
   }

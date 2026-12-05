@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { normalizePath } from './glob.mjs';
 
 export const DEFAULT_CONFIG = {
   ignore: [
@@ -30,6 +31,10 @@ export const DEFAULT_CONFIG = {
       '.py',
       '.sh',
     ],
+    extraExtensions: [],
+    allow: [],
+    checkShebangs: true,
+    pythonDocstrings: true,
   },
   datedFiles: {
     enabled: true,
@@ -96,6 +101,28 @@ function assertStringArray(value, label) {
   }
 }
 
+function assertCommentAllowList(value) {
+  if (!Array.isArray(value)) {
+    throw new Error('Config field "comments.allow" must be an array of { file, text } objects.');
+  }
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('Each entry in "comments.allow" must be a { file, text } object.');
+    }
+    for (const key of Object.keys(item)) {
+      if (key !== 'file' && key !== 'text') {
+        throw new Error(`Unknown key "${key}" in "comments.allow" entry (allowed: file, text).`);
+      }
+    }
+    if (typeof item.file !== 'string' || !item.file.trim()) {
+      throw new Error('Each entry in "comments.allow" must have a non-empty string "file".');
+    }
+    if (typeof item.text !== 'string' || !item.text.trim()) {
+      throw new Error('Each entry in "comments.allow" must have a non-empty string "text".');
+    }
+  }
+}
+
 function validateConfigShape(raw, sourceLabel) {
   for (const key of Object.keys(raw)) {
     if (!ALLOWED_TOP_KEYS.has(key)) {
@@ -106,6 +133,24 @@ function validateConfigShape(raw, sourceLabel) {
   if (raw.comments?.ignore !== undefined) assertStringArray(raw.comments.ignore, 'comments.ignore');
   if (raw.comments?.extensions !== undefined) {
     assertStringArray(raw.comments.extensions, 'comments.extensions');
+  }
+  if (raw.comments?.extraExtensions !== undefined) {
+    assertStringArray(raw.comments.extraExtensions, 'comments.extraExtensions');
+  }
+  if (raw.comments?.allow !== undefined) {
+    assertCommentAllowList(raw.comments.allow);
+  }
+  if (
+    raw.comments?.checkShebangs !== undefined &&
+    typeof raw.comments.checkShebangs !== 'boolean'
+  ) {
+    throw new Error('Config field "comments.checkShebangs" must be a boolean.');
+  }
+  if (
+    raw.comments?.pythonDocstrings !== undefined &&
+    typeof raw.comments.pythonDocstrings !== 'boolean'
+  ) {
+    throw new Error('Config field "comments.pythonDocstrings" must be a boolean.');
   }
   if (raw.datedFiles?.allow !== undefined) {
     assertStringArray(raw.datedFiles.allow, 'datedFiles.allow');
@@ -142,6 +187,26 @@ function mergeLists(...lists) {
       if (!seen.has(item)) {
         seen.add(item);
         out.push(item);
+      }
+    }
+  }
+  return out;
+}
+
+function mergeCommentAllowLists(...lists) {
+  const out = [];
+  const seen = new Set();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const entry of list) {
+      const normalized = {
+        file: normalizePath(entry.file.trim()),
+        text: entry.text.replace(/\r\n/g, '\n').trim(),
+      };
+      const key = `${normalized.file}\0${normalized.text}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(normalized);
       }
     }
   }
@@ -220,6 +285,24 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
           userRaw.comments?.extensions ??
           DEFAULT_CONFIG.comments.extensions),
       ],
+      extraExtensions: mergeLists(
+        DEFAULT_CONFIG.comments.extraExtensions,
+        userRaw.comments?.extraExtensions,
+        repoRaw.comments?.extraExtensions,
+      ),
+      allow: mergeCommentAllowLists(
+        DEFAULT_CONFIG.comments.allow,
+        userRaw.comments?.allow,
+        repoRaw.comments?.allow,
+      ),
+      checkShebangs:
+        repoRaw.comments?.checkShebangs ??
+        userRaw.comments?.checkShebangs ??
+        DEFAULT_CONFIG.comments.checkShebangs,
+      pythonDocstrings:
+        repoRaw.comments?.pythonDocstrings ??
+        userRaw.comments?.pythonDocstrings ??
+        DEFAULT_CONFIG.comments.pythonDocstrings,
     },
     datedFiles: {
       enabled:

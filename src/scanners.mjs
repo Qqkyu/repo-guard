@@ -353,10 +353,125 @@ export function findAstroComments(source) {
   return hits.sort((a, b) => a.start - b.start);
 }
 
-export function findPythonComments(source) {
+function consumePythonString(source, quotePos, { isFString = false } = {}) {
+  const len = source.length;
+  const quote = source[quotePos];
+  const isTriple = source[quotePos + 1] === quote && source[quotePos + 2] === quote;
+  const startBody = quotePos + (isTriple ? 3 : 1);
+  let i = startBody;
+  let exprDepth = 0;
+
+  while (i < len) {
+    const ch = source[i];
+    if (isFString && exprDepth > 0) {
+      if (ch === "'" || ch === '"') {
+        const prefixWindow = source.slice(Math.max(0, i - 3), i);
+        const nestedIsF = /(?:^|[^A-Za-z0-9_])(?:[fF]|[rR][fF]|[fF][rR])$/.test(prefixWindow);
+        const nested = consumePythonString(source, i, { isFString: nestedIsF });
+        i = nested.end;
+        continue;
+      }
+      if (ch === '{') {
+        exprDepth++;
+        i++;
+        continue;
+      }
+      if (ch === '}') {
+        exprDepth--;
+        i++;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+
+    if (isFString && ch === '{') {
+      if (source[i + 1] === '{') {
+        i += 2;
+        continue;
+      }
+      exprDepth = 1;
+      i++;
+      continue;
+    }
+
+    if (isFString && ch === '}' && source[i + 1] === '}') {
+      i += 2;
+      continue;
+    }
+
+    if (isTriple) {
+      if (ch === quote && source[i + 1] === quote && source[i + 2] === quote) {
+        return { end: i + 3, body: source.slice(startBody, i) };
+      }
+    } else {
+      if (ch === quote) {
+        return { end: i + 1, body: source.slice(startBody, i) };
+      }
+      if (ch === '\n') {
+        return { end: i, body: source.slice(startBody, i) };
+      }
+    }
+
+    i++;
+  }
+
+  return { end: len, body: source.slice(startBody) };
+}
+
+function isStandalonePythonStringStmt(source, afterPos) {
+  const len = source.length;
+  let j = afterPos;
+  let lastEnd = afterPos;
+
+  while (j < len) {
+    while (j < len && (source[j] === ' ' || source[j] === '\t')) j++;
+    if (j < len && source[j] === '\\') {
+      if (source[j + 1] === '\n') {
+        j += 2;
+        continue;
+      }
+      if (source[j + 1] === '\r' && source[j + 2] === '\n') {
+        j += 3;
+        continue;
+      }
+    }
+    if (j >= len || source[j] === '\n' || source[j] === '\r' || source[j] === ';' || source[j] === '#') {
+      return { standalone: true, end: lastEnd };
+    }
+    if (source[j] === "'" || source[j] === '"') {
+      const nextStr = consumePythonString(source, j);
+      j = nextStr.end;
+      lastEnd = nextStr.end;
+      continue;
+    }
+    if ((source[j] === 'r' || source[j] === 'R' || source[j] === 'u' || source[j] === 'U') &&
+      (source[j + 1] === "'" || source[j + 1] === '"')) {
+      const nextStr = consumePythonString(source, j + 1);
+      j = nextStr.end;
+      lastEnd = nextStr.end;
+      continue;
+    }
+    return { standalone: false, end: afterPos };
+  }
+
+  return { standalone: true, end: lastEnd };
+}
+
+export function findPythonComments(source, { docstrings = true } = {}) {
   const hits = [];
   const len = source.length;
   let i = 0;
+  let parenDepth = 0;
+  let inHeader = false;
+  let expectDocstring = docstrings ? 'module' : null;
+  let prevSigChar = '';
+  let usesModuleDoc = false;
 
   if (source.startsWith('#!')) {
     const nl = source.indexOf('\n');
@@ -366,34 +481,23 @@ export function findPythonComments(source) {
   while (i < len) {
     const ch = source[i];
 
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      const isTriple = source[i + 1] === quote && source[i + 2] === quote;
-      if (isTriple) {
-        i += 3;
-        while (i < len) {
-          if (source[i] === '\\') {
-            i += 2;
-            continue;
-          }
-          if (source[i] === quote && source[i + 1] === quote && source[i + 2] === quote) {
-            i += 3;
-            break;
-          }
-          i++;
-        }
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i++;
+      continue;
+    }
+
+    if (ch === '\\') {
+      if (source[i + 1] === '\n') {
+        i += 2;
         continue;
       }
-      i++;
-      while (i < len && source[i] !== quote) {
-        if (source[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (source[i] === '\n') break;
-        i++;
+      if (source[i + 1] === '\r' && source[i + 2] === '\n') {
+        i += 3;
+        continue;
       }
-      if (i < len && source[i] === quote) i++;
+      expectDocstring = null;
+      prevSigChar = ch;
+      i++;
       continue;
     }
 
@@ -407,15 +511,119 @@ export function findPythonComments(source) {
         line: lineNumberAt(source, start),
         text: source.slice(start, end),
         body: source.slice(start + 1, end),
+        kind: 'comment',
       });
       i = nl === -1 ? len : nl + 1;
       continue;
     }
 
+    if (ch === "'" || ch === '"') {
+      const start = i;
+      const str = consumePythonString(source, i);
+      if (docstrings && expectDocstring !== null && parenDepth === 0) {
+        const stmt = isStandalonePythonStringStmt(source, str.end);
+        if (stmt.standalone) {
+          hits.push({
+            start,
+            end: stmt.end,
+            line: lineNumberAt(source, start),
+            text: source.slice(start, stmt.end),
+            body: str.body,
+            kind: 'docstring',
+            scope: expectDocstring,
+          });
+          i = stmt.end;
+          expectDocstring = null;
+          prevSigChar = ch;
+          continue;
+        }
+      }
+      expectDocstring = null;
+      prevSigChar = ch;
+      i = str.end;
+      continue;
+    }
+
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < len && /[A-Za-z0-9_]/.test(source[i])) i++;
+      const word = source.slice(start, i);
+
+      if (
+        (source[i] === "'" || source[i] === '"') &&
+        /^(?:[rRuUbBfF]|[rR][bBfF]|[bBfF][rR])$/.test(word)
+      ) {
+        const str = consumePythonString(source, i, { isFString: /f/i.test(word) });
+        if (docstrings && expectDocstring !== null && parenDepth === 0 && /^[ru]$/i.test(word)) {
+          const stmt = isStandalonePythonStringStmt(source, str.end);
+          if (stmt.standalone) {
+            hits.push({
+              start,
+              end: stmt.end,
+              line: lineNumberAt(source, start),
+              text: source.slice(start, stmt.end),
+              body: str.body,
+              kind: 'docstring',
+              scope: expectDocstring,
+            });
+            i = stmt.end;
+            expectDocstring = null;
+            prevSigChar = source[str.end - 1];
+            continue;
+          }
+        }
+        expectDocstring = null;
+        prevSigChar = source[str.end - 1];
+        i = str.end;
+        continue;
+      }
+
+      if (word === '__doc__') {
+        usesModuleDoc = true;
+      }
+      expectDocstring = null;
+      if ((word === 'def' || word === 'class') && parenDepth === 0 && prevSigChar !== '.') {
+        inHeader = true;
+      }
+      prevSigChar = word[word.length - 1];
+      continue;
+    }
+
+    if (ch === '(' || ch === '[' || ch === '{') {
+      parenDepth++;
+      expectDocstring = null;
+      prevSigChar = ch;
+      i++;
+      continue;
+    }
+
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (parenDepth > 0) parenDepth--;
+      expectDocstring = null;
+      prevSigChar = ch;
+      i++;
+      continue;
+    }
+
+    if (ch === ':') {
+      if (inHeader && parenDepth === 0) {
+        inHeader = false;
+        if (docstrings) expectDocstring = 'block';
+      } else {
+        expectDocstring = null;
+      }
+      prevSigChar = ch;
+      i++;
+      continue;
+    }
+
+    expectDocstring = null;
+    prevSigChar = ch;
     i++;
   }
 
-  return hits;
+  return usesModuleDoc ? hits.filter((hit) => hit.scope !== 'module') : hits;
 }
 
 export function findShellComments(source) {
@@ -478,6 +686,141 @@ export function findShellComments(source) {
 
     atWordStart = /\s/.test(ch) || ';&|()'.includes(ch);
     i++;
+  }
+
+  return hits;
+}
+
+export function detectShebangExt(source) {
+  if (!source.startsWith('#!')) return null;
+  const nl = source.indexOf('\n');
+  const firstLine = (nl === -1 ? source : source.slice(0, nl)).replace(/\r$/, '').slice(2).trim();
+  if (!firstLine) return null;
+  const tokens = firstLine.split(/\s+/);
+  let cmd = tokens[0].split('/').pop().toLowerCase();
+  if (cmd === 'env') {
+    let idx = 1;
+    while (idx < tokens.length && (tokens[idx].startsWith('-') || tokens[idx].includes('='))) {
+      idx++;
+    }
+    if (idx >= tokens.length) return null;
+    cmd = tokens[idx].split('/').pop().toLowerCase();
+  }
+  if (/^(?:ba|da|k|z)?sh$/.test(cmd)) return '.sh';
+  if (/^python(?:\d+(?:\.\d+)*)?$/.test(cmd)) return '.py';
+  if (/^(?:node|nodejs|deno|bun|tsx|ts-node)$/.test(cmd)) return '.js';
+  return null;
+}
+
+export function findYamlComments(source) {
+  const hits = [];
+  const len = source.length;
+  let pos = 0;
+  let lineNum = 1;
+  let inSingle = false;
+  let inDouble = false;
+  let blockParentIndent = null;
+  let blockMinIndent = null;
+
+  while (pos <= len) {
+    if (pos === len) break;
+    const nl = source.indexOf('\n', pos);
+    const lineEnd = nl === -1 ? len : nl;
+    const rawLine = source.slice(pos, lineEnd);
+    const lineText = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+
+    let indent = 0;
+    while (indent < lineText.length && lineText[indent] === ' ') indent++;
+
+    if (blockParentIndent !== null) {
+      if (/^[ \t]*$/.test(lineText)) {
+        pos = nl === -1 ? len : nl + 1;
+        lineNum++;
+        continue;
+      }
+      const isDocMarker =
+        indent === 0 &&
+        (lineText === '---' ||
+          lineText === '...' ||
+          lineText.startsWith('--- ') ||
+          lineText.startsWith('... '));
+      const staysInBlock =
+        !isDocMarker &&
+        (blockMinIndent !== null ? indent >= blockMinIndent : indent > blockParentIndent);
+      if (staysInBlock) {
+        pos = nl === -1 ? len : nl + 1;
+        lineNum++;
+        continue;
+      }
+      blockParentIndent = null;
+      blockMinIndent = null;
+    }
+
+    let commentCol = -1;
+    let j = 0;
+    while (j < lineText.length) {
+      const ch = lineText[j];
+      if (inSingle) {
+        if (ch === "'") {
+          if (lineText[j + 1] === "'") {
+            j += 2;
+            continue;
+          }
+          inSingle = false;
+        }
+        j++;
+        continue;
+      }
+      if (inDouble) {
+        if (ch === '\\') {
+          j += 2;
+          continue;
+        }
+        if (ch === '"') {
+          inDouble = false;
+        }
+        j++;
+        continue;
+      }
+      if (ch === "'" && (j === 0 || /[\s\[{,:]/.test(lineText[j - 1]))) {
+        inSingle = true;
+        j++;
+        continue;
+      }
+      if (ch === '"' && (j === 0 || /[\s\[{,:]/.test(lineText[j - 1]))) {
+        inDouble = true;
+        j++;
+        continue;
+      }
+      if (ch === '#' && (j === 0 || lineText[j - 1] === ' ' || lineText[j - 1] === '\t')) {
+        commentCol = j;
+        hits.push({
+          start: pos + j,
+          end: pos + lineText.length,
+          line: lineNum,
+          text: lineText.slice(j),
+          body: lineText.slice(j + 1),
+        });
+        break;
+      }
+      j++;
+    }
+
+    if (!inSingle && !inDouble) {
+      const effective = (commentCol === -1 ? lineText : lineText.slice(0, commentCol)).trimEnd();
+      const blockMatch =
+        /^(?:[ \t]*(?:-[ \t]+)*|.+?:[ \t]+)[|>]([+-]?[1-9]?|[1-9]?[+-]?)$/.exec(effective);
+      if (blockMatch) {
+        const indicator = blockMatch[1];
+        const digitMatch = /[1-9]/.exec(indicator);
+        const isBareRoot = /^[ \t]*[|>]/.test(effective);
+        blockParentIndent = isBareRoot ? -1 : indent;
+        blockMinIndent = digitMatch ? (isBareRoot ? 0 : indent) + Number(digitMatch[0]) : null;
+      }
+    }
+
+    pos = nl === -1 ? len : nl + 1;
+    lineNum++;
   }
 
   return hits;
