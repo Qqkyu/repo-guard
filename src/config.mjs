@@ -67,6 +67,15 @@ export const DEFAULT_CONFIG = {
     maxLines: 30,
     forbidCodeBlocks: true,
   },
+  largeFiles: {
+    enabled: true,
+    maxBytes: 262144,
+    allow: [],
+  },
+  roundTests: {
+    enabled: true,
+    allow: [],
+  },
 };
 
 const ALLOWED_TOP_KEYS = new Set([
@@ -75,6 +84,8 @@ const ALLOWED_TOP_KEYS = new Set([
   'datedFiles',
   'personalLeaks',
   'agentsMd',
+  'largeFiles',
+  'roundTests',
 ]);
 
 function readJsonFile(filePath) {
@@ -175,6 +186,26 @@ function validateConfigShape(raw, sourceLabel) {
     (typeof raw.agentsMd.maxLines !== 'number' || raw.agentsMd.maxLines < 1)
   ) {
     throw new Error('Config field "agentsMd.maxLines" must be a positive number.');
+  }
+  if (raw.largeFiles?.enabled !== undefined && typeof raw.largeFiles.enabled !== 'boolean') {
+    throw new Error('Config field "largeFiles.enabled" must be a boolean.');
+  }
+  if (
+    raw.largeFiles?.maxBytes !== undefined &&
+    (typeof raw.largeFiles.maxBytes !== 'number' ||
+      !Number.isFinite(raw.largeFiles.maxBytes) ||
+      raw.largeFiles.maxBytes < 1)
+  ) {
+    throw new Error('Config field "largeFiles.maxBytes" must be a positive number.');
+  }
+  if (raw.largeFiles?.allow !== undefined) {
+    assertStringArray(raw.largeFiles.allow, 'largeFiles.allow');
+  }
+  if (raw.roundTests?.enabled !== undefined && typeof raw.roundTests.enabled !== 'boolean') {
+    throw new Error('Config field "roundTests.enabled" must be a boolean.');
+  }
+  if (raw.roundTests?.allow !== undefined) {
+    assertStringArray(raw.roundTests.allow, 'roundTests.allow');
   }
 }
 
@@ -356,6 +387,32 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
         repoRaw.agentsMd?.forbidCodeBlocks ??
         userRaw.agentsMd?.forbidCodeBlocks ??
         DEFAULT_CONFIG.agentsMd.forbidCodeBlocks,
+    },
+    largeFiles: {
+      enabled:
+        repoRaw.largeFiles?.enabled ??
+        userRaw.largeFiles?.enabled ??
+        DEFAULT_CONFIG.largeFiles.enabled,
+      maxBytes:
+        repoRaw.largeFiles?.maxBytes ??
+        userRaw.largeFiles?.maxBytes ??
+        DEFAULT_CONFIG.largeFiles.maxBytes,
+      allow: mergeLists(
+        DEFAULT_CONFIG.largeFiles.allow,
+        userRaw.largeFiles?.allow,
+        repoRaw.largeFiles?.allow,
+      ),
+    },
+    roundTests: {
+      enabled:
+        repoRaw.roundTests?.enabled ??
+        userRaw.roundTests?.enabled ??
+        DEFAULT_CONFIG.roundTests.enabled,
+      allow: mergeLists(
+        DEFAULT_CONFIG.roundTests.allow,
+        userRaw.roundTests?.allow,
+        repoRaw.roundTests?.allow,
+      ),
     },
   };
 }

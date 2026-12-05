@@ -220,10 +220,14 @@ test('comments.checkShebangs and comments.pythonDocstrings can be disabled via c
   }
 });
 
-test('red test: no-dated-files fails on dated docs/tests and honors allowlist', () => {
+test('red test: no-dated-files fails on dated docs/tests (including YYYY-MM) and honors allowlist', () => {
   const dir = makeTempRepo({
     'docs/audit-2026-11-29.md': '# audit\n',
+    'cards/scan/th/RECHECK-2026-12.md': '# recheck\n',
+    'notes/2026_05.md': '# month note\n',
     'tests/fix-20261111.test.mjs': 'export const ok = true;\n',
+    'docs/budget-2026.md': '# annual budget\n',
+    'docs/invalid-2026-99.md': '# not a month\n',
     'fixtures/raw-2026-11-10.csv': 'a,b\n1,2\n',
     'repo-guard.json': JSON.stringify({
       datedFiles: { allow: ['fixtures/**'] },
@@ -236,7 +240,9 @@ test('red test: no-dated-files fails on dated docs/tests and honors allowlist', 
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
       [
+        'no-dated-files:cards/scan/th/RECHECK-2026-12.md',
         'no-dated-files:docs/audit-2026-11-29.md',
+        'no-dated-files:notes/2026_05.md',
         'no-dated-files:tests/fix-20261111.test.mjs',
       ],
     );
@@ -261,6 +267,7 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, fo
     'docs/plans/v2.md': '# plan\n',
     'research_notes/dump.md': '# dump\n',
     'src/leak.ts': 'export const p = "/Users/alice/dev/app";\n',
+    'scripts/check.mjs': 'const dir = "/tmp/dota2-trivia-council-polish/benchmark";\n',
     'README.md': 'Tracked at https://linear.app/acme/issue/ABC-12\n',
     'docs/wsl.md': 'Run wsl.exe -d Ubuntu -u devhandle -- systemctl start app\n',
     'docs/safe-substring.md': 'mydevhandleword should not match whole-word forbiddenWords\n',
@@ -293,6 +300,7 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, fo
       'docs/plans/v2.md',
       'research_notes/dump.md',
       'src/leak.ts',
+      'scripts/check.mjs',
       'README.md',
       'docs/wsl.md',
       'docs/note.md',
@@ -409,6 +417,74 @@ test('CLI exit codes: 0 on pass, 1 on violation, 2 on bad usage or config', () =
     const badCfgRes = runCli(['--root', dir], dir);
     assert.equal(badCfgRes.status, 2);
     assert.match(badCfgRes.stderr, /comments\.allow/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('red test: no-large-files fails over maxBytes and honors allowlist and custom limit', () => {
+  const dir = makeTempRepo({
+    'fixtures/huge.bin': Buffer.alloc(300_000, 1),
+    'assets/pack.bin': Buffer.alloc(300_000, 2),
+    'src/small.ts': 'export const ok = true;\n',
+    'repo-guard.json': JSON.stringify({
+      largeFiles: { allow: ['assets/**'] },
+    }),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}`),
+      ['no-large-files:fixtures/huge.bin'],
+    );
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        largeFiles: { maxBytes: 400_000 },
+      }),
+    );
+    const higherLimit = runIsolated({ rootDir: dir });
+    assert.equal(higherLimit.ok, true, JSON.stringify(higherLimit.violations, null, 2));
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        largeFiles: { maxBytes: 0 },
+      }),
+    );
+    assert.throws(() => runIsolated({ rootDir: dir }), /largeFiles\.maxBytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('red test: no-round-tests fails on review-round test names and allows feature names', () => {
+  const dir = makeTempRepo({
+    'packages/billing/test/round2.test.ts': 'export const a = 1;\n',
+    'tests/round-4.spec.mjs': 'export const b = 2;\n',
+    'tests/round_10.test.js': 'export const c = 3;\n',
+    'tests/round.test.ts': 'export const d = 4;\n',
+    'tests/round-timer.test.ts': 'export const e = 5;\n',
+    'tests/allowed/round1.test.ts': 'export const f = 6;\n',
+    'repo-guard.json': JSON.stringify({
+      roundTests: { allow: ['tests/allowed/**'] },
+    }),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
+      [
+        'no-round-tests:packages/billing/test/round2.test.ts',
+        'no-round-tests:tests/round-4.spec.mjs',
+        'no-round-tests:tests/round_10.test.js',
+      ],
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

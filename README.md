@@ -5,16 +5,18 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 ## Checks
 
 1. `no-comments`: rejects code comments in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`, `.astro`, `.css`, `.scss`, `.py` (including docstrings, except module docstrings when `__doc__` is referenced), `.sh`, and extensionless shebang scripts (shell, Python, Node/Deno/Bun). Optional YAML (`.yml`, `.yaml`) comment scanning is available via `comments.extraExtensions`. Allows shebangs, tool directives (`eslint-*`, `@ts-*`, `noqa`, `type: ignore`, `shellcheck`, `yaml-language-server:`, etc.), and individual comments listed in `comments.allow`.
-2. `no-dated-files`: rejects dated filenames (`YYYY-MM-DD` / `YYYYMMDD`) outside allowlisted globs (`**/migrations/**` by default).
-3. `no-personal-leaks`: rejects agent-ops and dump paths (`**/agent-notes.md`, `**/agent-notes/**`, `**/HANDOFF.md`, `**/handoff/**`, `**/resume-note.md`, `**/council/**`, `.impeccable/**`, `**/research/**`, `docs/audits/**`, `docs/plans/**`, `**/research_notes/**`) and local machine, tracker, or harness references (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, `linear.app/`, `OpenChamber`, `T3 Code`), plus any configured `forbiddenWords` or `extraPatterns`.
+2. `no-dated-files`: rejects dated filenames (`YYYY-MM-DD`, `YYYYMMDD`, or `YYYY-MM`) outside allowlisted globs (`**/migrations/**` by default).
+3. `no-personal-leaks`: rejects agent-ops and dump paths (`**/agent-notes.md`, `**/agent-notes/**`, `**/HANDOFF.md`, `**/handoff/**`, `**/resume-note.md`, `**/council/**`, `.impeccable/**`, `**/research/**`, `docs/audits/**`, `docs/plans/**`, `**/research_notes/**`) and local machine, council scratch, tracker, or harness references (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, `/tmp/*council*`, `linear.app/`, `OpenChamber`, `T3 Code`), plus any configured `forbiddenWords` or `extraPatterns`.
 4. `thin-agents-md`: checks that `**/AGENTS.md` and `**/CLAUDE.md` stay at or under 30 lines and contain no fenced code blocks.
+5. `no-large-files`: rejects tracked files larger than `largeFiles.maxBytes` (default `262144`, 256 KiB) outside `largeFiles.allow`, catching accidental fixture dumps, scraped data, and generated media.
+6. `no-round-tests`: rejects review-round test filenames (`round2.test.ts`, `round-4.spec.mjs`, etc.) outside `roundTests.allow` so regressions live in feature-named suites.
 
 ## Install
 
 Add as a `devDependency` pinned to a release tag:
 
 ```bash
-npm install --save-dev github:Qqkyu/repo-guard#v0.7.0
+npm install --save-dev github:Qqkyu/repo-guard#v0.8.0
 ```
 
 Run it from your check script:
@@ -59,6 +61,15 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
     "paths": ["**/AGENTS.md", "**/CLAUDE.md"],
     "maxLines": 30,
     "forbidCodeBlocks": true
+  },
+  "largeFiles": {
+    "enabled": true,
+    "maxBytes": 262144,
+    "allow": ["assets/**", "src/data/*.json"]
+  },
+  "roundTests": {
+    "enabled": true,
+    "allow": []
   }
 }
 ```

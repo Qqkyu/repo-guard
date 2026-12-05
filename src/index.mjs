@@ -1,7 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { checkAgentsMd, checkComments, checkDatedFiles, checkPersonalLeaks } from './checks.mjs';
+import {
+  checkAgentsMd,
+  checkComments,
+  checkDatedFiles,
+  checkLargeFiles,
+  checkPersonalLeaks,
+  checkRoundTests,
+} from './checks.mjs';
 import { loadConfig } from './config.mjs';
 import { compileGlobs, matchesAny, normalizePath } from './glob.mjs';
 
@@ -62,6 +69,8 @@ export function runChecks({ rootDir = process.cwd(), configPath, userConfigPath,
     ...checkDatedFiles(files, config),
     ...checkPersonalLeaks(files, resolvedRoot, config),
     ...checkAgentsMd(files, resolvedRoot, config),
+    ...checkLargeFiles(files, resolvedRoot, config),
+    ...checkRoundTests(files, config),
   ];
 
   return {
