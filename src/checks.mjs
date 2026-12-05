@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { compileGlobs, matchesAny, normalizePath } from './glob.mjs';
 import {
@@ -22,12 +22,19 @@ const SH_DIRECTIVE_RE = /^\s*shellcheck\b/i;
 
 const YAML_DIRECTIVE_RE = /^\s*(?:yaml-language-server:|yamllint\b|prettier-ignore\b)/i;
 
-const DATED_FILENAME_RE = /(?:^|[/_.-])202[4-9](?:[-_]?\d{2}){2}(?:$|[/_.-T])/;
+const DATED_FILENAME_RE =
+  /(?:^|[/_.-])202[4-9](?:(?:[-_]?\d{2}){2}(?:$|[/_.-T])|[-_](?:0[1-9]|1[0-2])(?:$|[/_.-]))/;
+
+const ROUND_TEST_RE = /(?:^|\/)round[-_]?\d+\.(?:test|spec)\.[^/]+$/i;
 
 const DEFAULT_LEAK_PATTERNS = [
   { label: 'macOS home path', regex: /(?:^|[\s"'`(=:,;])(\/Users\/[A-Za-z_][A-Za-z0-9_.-]*)/ },
   { label: 'Linux home path', regex: /(?:^|[\s"'`(=:,;])(\/home\/[A-Za-z_][A-Za-z0-9_.-]*)/ },
   { label: 'Windows home path', regex: /C:\\Users\\[A-Za-z_][A-Za-z0-9_.-]*/ },
+  {
+    label: 'council scratch path',
+    regex: /\/tmp\/[A-Za-z0-9_.-]*council[A-Za-z0-9_./-]*/i,
+  },
   { label: 'Linear workspace URL', regex: /linear\.app\// },
   { label: 'OpenChamber reference', regex: /\bOpenChamber\b/ },
   { label: 'T3 Code reference', regex: /\bT3 Code\b/ },
@@ -303,6 +310,55 @@ export function checkAgentsMd(files, rootDir, config) {
           break;
         }
       }
+    }
+  }
+
+  return violations;
+}
+
+export function checkLargeFiles(files, rootDir, config) {
+  if (!config.largeFiles.enabled) return [];
+  const violations = [];
+  const allowGlobs = compileGlobs(config.largeFiles.allow);
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (matchesAny(rel, allowGlobs)) continue;
+    let size;
+    try {
+      size = statSync(resolve(rootDir, rel)).size;
+    } catch {
+      continue;
+    }
+    if (size > config.largeFiles.maxBytes) {
+      violations.push({
+        rule: 'no-large-files',
+        file: rel,
+        line: 1,
+        message: `${rel} is ${size} bytes (limit: ${config.largeFiles.maxBytes}). Trim fixtures or move generated media/caches out of git, or allowlist genuine runtime assets under largeFiles.allow in repo-guard.json.`,
+      });
+    }
+  }
+
+  return violations;
+}
+
+export function checkRoundTests(files, config) {
+  if (!config.roundTests.enabled) return [];
+  const violations = [];
+  const allowGlobs = compileGlobs(config.roundTests.allow);
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (matchesAny(rel, allowGlobs)) continue;
+    if (ROUND_TEST_RE.test(rel)) {
+      violations.push({
+        rule: 'no-round-tests',
+        file: rel,
+        line: 1,
+        message:
+          'Name tests after the behavior or feature they verify, not after a review round. Merge regressions into feature-named suites (or allowlist under roundTests.allow in repo-guard.json).',
+      });
     }
   }
 
