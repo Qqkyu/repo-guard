@@ -12,6 +12,10 @@ function printHelp() {
       '  --json           Print machine-readable JSON output',
       '  -h, --help       Show this help message',
       '',
+      'Environment:',
+      '  REPO_GUARD_FORBIDDEN_WORDS  Comma-separated literal terms to flag as personal leaks',
+      '  REPO_GUARD_USER_CONFIG      Path to user config JSON (default: ~/.config/repo-guard/config.json; empty disables)',
+      '',
     ].join('\n'),
   );
 }

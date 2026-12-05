@@ -6,7 +6,7 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 
 1. `no-comments`: rejects code comments in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`, `.astro`, `.css`, `.scss`, `.py`, and `.sh` files. Allows shebangs, tool directives (`eslint-*`, `@ts-*`, `noqa`, `type: ignore`, `shellcheck`, etc.), and lines marked `approved by the owner on YYYY-MM-DD`.
 2. `no-dated-files`: rejects dated filenames (`YYYY-MM-DD` / `YYYYMMDD`) outside allowlisted globs (`**/migrations/**` by default).
-3. `no-personal-leaks`: rejects agent-ops and dump paths (`**/agent-notes.md`, `**/agent-notes/**`, `**/HANDOFF.md`, `**/handoff/**`, `**/resume-note.md`, `**/council/**`, `.impeccable/**`, `**/research/**`, `docs/audits/**`, `docs/plans/**`, `**/research_notes/**`) and local machine, tracker, or harness references (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, `linear.app/`, `QQK-<n>`, `OpenChamber`, `T3 Code`).
+3. `no-personal-leaks`: rejects agent-ops and dump paths (`**/agent-notes.md`, `**/agent-notes/**`, `**/HANDOFF.md`, `**/handoff/**`, `**/resume-note.md`, `**/council/**`, `.impeccable/**`, `**/research/**`, `docs/audits/**`, `docs/plans/**`, `**/research_notes/**`) and local machine, tracker, or harness references (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, `linear.app/`, `OpenChamber`, `T3 Code`), plus any configured `forbiddenWords` or `extraPatterns`.
 4. `thin-agents-md`: checks that `**/AGENTS.md` and `**/CLAUDE.md` stay at or under 30 lines and contain no fenced code blocks.
 
 ## Install
@@ -14,7 +14,7 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 Add as a `devDependency` pinned to a release tag:
 
 ```bash
-npm install --save-dev github:Qqkyu/repo-guard#v0.5.0
+npm install --save-dev github:Qqkyu/repo-guard#v0.6.0
 ```
 
 Run it from your check script:
@@ -42,6 +42,7 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
     "enabled": true,
     "ignore": [],
     "forbiddenPaths": [],
+    "forbiddenWords": [],
     "extraPatterns": []
   },
   "agentsMd": {
@@ -52,6 +53,24 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
   }
 }
 ```
+
+### User-local config and environment variables
+
+To block your own OS username, email, or private issue prefix without committing personal details into any repository, add `~/.config/repo-guard/config.json` (respects `XDG_CONFIG_HOME` and is skipped when absent):
+
+```json
+{
+  "personalLeaks": {
+    "forbiddenWords": ["alice", "alice@private.example"],
+    "extraPatterns": ["\\bACME-\\d+\\b"]
+  }
+}
+```
+
+Environment variables:
+
+- `REPO_GUARD_FORBIDDEN_WORDS`: comma-separated literal terms merged into `personalLeaks.forbiddenWords` (matched case-insensitively on word boundaries). Useful for CI secrets or one-off checks.
+- `REPO_GUARD_USER_CONFIG`: explicit path to a user config JSON file, or `""` to disable loading `~/.config/repo-guard/config.json`.
 
 ## CLI options
 
