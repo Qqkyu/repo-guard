@@ -6,6 +6,7 @@ import {
   findCssComments,
   findJsComments,
   findPythonComments,
+  findShellComments,
   lineNumberAt,
 } from './scanners.mjs';
 
@@ -16,6 +17,8 @@ const JS_DIRECTIVE_RE =
 
 const PY_DIRECTIVE_RE =
   /^\s*(?:noqa\b|type:\s*ignore\b|pylint:|pyright:|mypy:|fmt:\s*(?:off|on)\b|pragma:\s*no\s+cover\b|ruff:|isort:|-\*-\s*coding:|coding[:=])/i;
+
+const SH_DIRECTIVE_RE = /^\s*shellcheck\b/i;
 
 const DATED_FILENAME_RE = /(?:^|[/_.-])202[4-9](?:[-_]?\d{2}){2}(?:$|[/_.-T])/;
 
@@ -69,6 +72,7 @@ function readTextFileSafe(fullPath) {
 
 function scanCommentsForExt(source, ext) {
   if (ext === '.py') return { hits: findPythonComments(source), directiveRe: PY_DIRECTIVE_RE };
+  if (ext === '.sh') return { hits: findShellComments(source), directiveRe: SH_DIRECTIVE_RE };
   if (ext === '.astro') return { hits: findAstroComments(source), directiveRe: JS_DIRECTIVE_RE };
   if (ext === '.css') {
     return {

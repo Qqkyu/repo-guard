@@ -417,3 +417,68 @@ export function findPythonComments(source) {
 
   return hits;
 }
+
+export function findShellComments(source) {
+  const hits = [];
+  const len = source.length;
+  let i = 0;
+  let atWordStart = true;
+
+  if (source.startsWith('#!')) {
+    const nl = source.indexOf('\n');
+    i = nl === -1 ? len : nl + 1;
+  }
+
+  while (i < len) {
+    const ch = source[i];
+
+    if (ch === '\\') {
+      atWordStart = false;
+      i += 2;
+      continue;
+    }
+
+    if (ch === "'") {
+      atWordStart = false;
+      i++;
+      while (i < len && source[i] !== "'") i++;
+      if (i < len) i++;
+      continue;
+    }
+
+    if (ch === '"') {
+      atWordStart = false;
+      i++;
+      while (i < len && source[i] !== '"') {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        i++;
+      }
+      if (i < len) i++;
+      continue;
+    }
+
+    if (ch === '#' && atWordStart) {
+      const start = i;
+      const nl = source.indexOf('\n', i + 1);
+      const end = nl === -1 ? len : nl;
+      hits.push({
+        start,
+        end,
+        line: lineNumberAt(source, start),
+        text: source.slice(start, end),
+        body: source.slice(start + 1, end),
+      });
+      i = nl === -1 ? len : nl + 1;
+      atWordStart = true;
+      continue;
+    }
+
+    atWordStart = /\s/.test(ch) || ';&|()'.includes(ch);
+    i++;
+  }
+
+  return hits;
+}

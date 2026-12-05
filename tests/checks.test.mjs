@@ -58,6 +58,12 @@ test('clean repository passes all four checks', () => {
       'y = 2  # type: ignore',
       '',
     ].join('\n'),
+    'scripts/run.sh': [
+      '#!/usr/bin/env bash',
+      '# shellcheck disable=SC2086',
+      'echo "$# ${#HOME} foo#bar"',
+      '',
+    ].join('\n'),
     'supabase/migrations/20261204120000_init.sql': 'select 1;\n',
     'docs/urls.md': 'See https://example.com/home/2026/news and https://example.com/Users/profile\n',
     'AGENTS.md': '# Working here\n\n- Run repository checks before committing.\n',
@@ -71,12 +77,15 @@ test('clean repository passes all four checks', () => {
   }
 });
 
-test('red test: no-comments fails on JS, CSS, Astro, and Python comments', () => {
+test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell comments', () => {
   const dir = makeTempRepo({
     'src/a.js': 'const a = 1; // explain\n',
+    'src/m.mts': 'export const m = 1; // mts note\n',
+    'src/c.cts': 'const c = 1; // cts note\n',
     'src/b.css': '/* style note */\nbody { color: red; }\n',
     'src/c.astro': '---\nconst x = 1;\n---\n<!-- html note -->\n',
     'scripts/d.py': 'x = 1 # py note\n',
+    'scripts/e.sh': '#!/usr/bin/env bash\necho ok # sh note\n',
   });
 
   try {
@@ -86,9 +95,12 @@ test('red test: no-comments fails on JS, CSS, Astro, and Python comments', () =>
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
       [
         'no-comments:scripts/d.py',
+        'no-comments:scripts/e.sh',
         'no-comments:src/a.js',
         'no-comments:src/b.css',
         'no-comments:src/c.astro',
+        'no-comments:src/c.cts',
+        'no-comments:src/m.mts',
       ],
     );
   } finally {
@@ -127,10 +139,12 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, an
     'cards/docs/agent-notes/general.md': '# card notes\n',
     'docs/HANDOFF.md': '# handoff\n',
     'docs/handoff/setup.md': '# setup handoff\n',
+    'docs/resume-note.md': '# resume\n',
     '.agents/council/decisions.md': '# decisions\n',
     'e2e/council/capture.spec.ts': 'export const c = 1;\n',
     '.impeccable/shot.md': '# shot\n',
     'docs/research/competitors.md': '# research\n',
+    'pitches/research/idea.md': '# pitch research\n',
     'docs/audits/launch.md': '# audit\n',
     'docs/plans/v2.md': '# plan\n',
     'research_notes/dump.md': '# dump\n',
@@ -153,10 +167,12 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, an
       'cards/docs/agent-notes/general.md',
       'docs/HANDOFF.md',
       'docs/handoff/setup.md',
+      'docs/resume-note.md',
       '.agents/council/decisions.md',
       'e2e/council/capture.spec.ts',
       '.impeccable/shot.md',
       'docs/research/competitors.md',
+      'pitches/research/idea.md',
       'docs/audits/launch.md',
       'docs/plans/v2.md',
       'research_notes/dump.md',
