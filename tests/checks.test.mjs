@@ -74,6 +74,20 @@ test('clean repository passes all four checks', () => {
       'echo "$# ${#HOME} foo#bar"',
       '',
     ].join('\n'),
+    'bin/verify-tool': [
+      '#!/usr/bin/env bash',
+      '# shellcheck disable=SC2086',
+      'echo ok',
+      '',
+    ].join('\n'),
+    'scripts/cli.py': [
+      '#!/usr/bin/env python3',
+      '"""CLI help."""',
+      'import sys',
+      'sys.exit(__doc__)',
+      '',
+    ].join('\n'),
+    '.github/workflows/ci.yml': '# workflow comment allowed when yaml is not opted in\nname: CI\n',
     'supabase/migrations/20261204120000_init.sql': 'select 1;\n',
     'docs/urls.md': 'See https://example.com/home/2026/news and https://example.com/Users/profile\n',
     'docs/ticket.md': 'Generic team key ABC-42 is allowed unless configured\n',
@@ -97,6 +111,10 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
     'src/c.astro': '---\nconst x = 1;\n---\n<!-- html note -->\n',
     'scripts/d.py': 'x = 1 # py note\n',
     'scripts/e.sh': '#!/usr/bin/env bash\necho ok # sh note\n',
+    'scripts/doc.py': 'def f():\n    """Why."""\n    return 1\n',
+    'bin/extless-sh': '#!/usr/bin/env bash\n# bad shell comment\necho ok\n',
+    'bin/extless-py': '#!/usr/bin/env python3\n"""bad docstring"""\nprint(1)\n',
+    'bin/extless-js': '#!/usr/bin/env node\n// bad js comment\nconsole.log(1);\n',
   });
 
   try {
@@ -105,7 +123,11 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
       [
+        'no-comments:bin/extless-js',
+        'no-comments:bin/extless-py',
+        'no-comments:bin/extless-sh',
         'no-comments:scripts/d.py',
+        'no-comments:scripts/doc.py',
         'no-comments:scripts/e.sh',
         'no-comments:src/a.js',
         'no-comments:src/b.css',
@@ -114,6 +136,61 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
         'no-comments:src/m.mts',
       ],
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('red test: opt-in YAML comment scanning via comments.extraExtensions and owner approval on docstrings', () => {
+  const dir = makeTempRepo({
+    '.maestro/flow.yml': [
+      '# yaml-language-server: $schema=https://example.com/schema.json',
+      'appId: com.example.app',
+      '# disallowed flow comment',
+      '',
+    ].join('\n'),
+    '.github/workflows/ci.yml': '# ignored workflow comment\nname: CI\n',
+    'scripts/approved.py': [
+      '# approved by the owner on 2026-12-05',
+      '"""Approved module docstring."""',
+      'x = 1',
+      '',
+    ].join('\n'),
+    'repo-guard.json': JSON.stringify({
+      comments: {
+        extraExtensions: ['.yml', '.yaml'],
+        ignore: ['.github/**'],
+      },
+    }),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`),
+      ['no-comments:.maestro/flow.yml:3'],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('comments.checkShebangs and comments.pythonDocstrings can be disabled via config', () => {
+  const dir = makeTempRepo({
+    'bin/extless-sh': '#!/usr/bin/env bash\n# shell comment\necho ok\n',
+    'scripts/doc.py': 'def f():\n    """Docstring."""\n    return 1\n',
+    'repo-guard.json': JSON.stringify({
+      comments: {
+        checkShebangs: false,
+        pythonDocstrings: false,
+      },
+    }),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

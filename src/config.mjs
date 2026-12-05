@@ -30,6 +30,9 @@ export const DEFAULT_CONFIG = {
       '.py',
       '.sh',
     ],
+    extraExtensions: [],
+    checkShebangs: true,
+    pythonDocstrings: true,
   },
   datedFiles: {
     enabled: true,
@@ -106,6 +109,21 @@ function validateConfigShape(raw, sourceLabel) {
   if (raw.comments?.ignore !== undefined) assertStringArray(raw.comments.ignore, 'comments.ignore');
   if (raw.comments?.extensions !== undefined) {
     assertStringArray(raw.comments.extensions, 'comments.extensions');
+  }
+  if (raw.comments?.extraExtensions !== undefined) {
+    assertStringArray(raw.comments.extraExtensions, 'comments.extraExtensions');
+  }
+  if (
+    raw.comments?.checkShebangs !== undefined &&
+    typeof raw.comments.checkShebangs !== 'boolean'
+  ) {
+    throw new Error('Config field "comments.checkShebangs" must be a boolean.');
+  }
+  if (
+    raw.comments?.pythonDocstrings !== undefined &&
+    typeof raw.comments.pythonDocstrings !== 'boolean'
+  ) {
+    throw new Error('Config field "comments.pythonDocstrings" must be a boolean.');
   }
   if (raw.datedFiles?.allow !== undefined) {
     assertStringArray(raw.datedFiles.allow, 'datedFiles.allow');
@@ -220,6 +238,19 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
           userRaw.comments?.extensions ??
           DEFAULT_CONFIG.comments.extensions),
       ],
+      extraExtensions: mergeLists(
+        DEFAULT_CONFIG.comments.extraExtensions,
+        userRaw.comments?.extraExtensions,
+        repoRaw.comments?.extraExtensions,
+      ),
+      checkShebangs:
+        repoRaw.comments?.checkShebangs ??
+        userRaw.comments?.checkShebangs ??
+        DEFAULT_CONFIG.comments.checkShebangs,
+      pythonDocstrings:
+        repoRaw.comments?.pythonDocstrings ??
+        userRaw.comments?.pythonDocstrings ??
+        DEFAULT_CONFIG.comments.pythonDocstrings,
     },
     datedFiles: {
       enabled:
