@@ -825,3 +825,421 @@ export function findYamlComments(source) {
 
   return hits;
 }
+
+const ASCII_PUNCT_RE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+
+function unescapeMarkdownPunct(str) {
+  return str.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1');
+}
+
+function stripBlockquotePrefix(line) {
+  let i = 0;
+  let depth = 0;
+  while (i < line.length) {
+    let spaces = 0;
+    while (i < line.length && (line[i] === ' ' || line[i] === '\t')) {
+      spaces++;
+      i++;
+    }
+    if (i < line.length && line[i] === '>') {
+      depth++;
+      i++;
+      if (i < line.length && line[i] === ' ') i++;
+      continue;
+    }
+    i -= spaces;
+    break;
+  }
+  return { depth, rest: line.slice(i), offset: i };
+}
+
+function skipInlineWs(source, pos) {
+  const len = source.length;
+  let j = pos;
+  let newlines = 0;
+  while (j < len) {
+    const ch = source[j];
+    if (ch === ' ' || ch === '\t' || ch === '\r') {
+      j++;
+      continue;
+    }
+    if (ch === '\n') {
+      newlines++;
+      if (newlines > 1) return -1;
+      j++;
+      continue;
+    }
+    break;
+  }
+  return j;
+}
+
+function consumeLinkTitle(source, pos) {
+  const len = source.length;
+  const open = source[pos];
+  const close = open === '(' ? ')' : open;
+  let j = pos + 1;
+  let seenNewline = false;
+  while (j < len) {
+    const ch = source[j];
+    if (ch === '\\' && j + 1 < len && ASCII_PUNCT_RE.test(source[j + 1])) {
+      j += 2;
+      continue;
+    }
+    if (ch === '\n') {
+      if (seenNewline) return -1;
+      seenNewline = true;
+      j++;
+      let k = j;
+      while (k < len && (source[k] === ' ' || source[k] === '\t' || source[k] === '\r')) k++;
+      if (k < len && source[k] === '\n') return -1;
+      continue;
+    }
+    if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+      seenNewline = false;
+    }
+    if (open === '(' && ch === '(') return -1;
+    if (ch === close) return j + 1;
+    j++;
+  }
+  return -1;
+}
+
+function parseInlineDestination(source, start) {
+  const len = source.length;
+  let j = skipInlineWs(source, start);
+  if (j === -1 || j >= len) return null;
+  if (source[j] === ')') {
+    return { target: '', destStart: j, endIndex: j + 1 };
+  }
+
+  const destStart = j;
+  let target = '';
+  if (source[j] === '<') {
+    j++;
+    const innerStart = j;
+    while (j < len) {
+      const ch = source[j];
+      if (ch === '\n' || ch === '\r' || ch === '<') return null;
+      if (ch === '\\' && j + 1 < len && ASCII_PUNCT_RE.test(source[j + 1])) {
+        j += 2;
+        continue;
+      }
+      if (ch === '>') break;
+      j++;
+    }
+    if (j >= len || source[j] !== '>') return null;
+    target = unescapeMarkdownPunct(source.slice(innerStart, j));
+    j++;
+  } else {
+    let parenDepth = 0;
+    while (j < len) {
+      const ch = source[j];
+      if (ch === '\\' && j + 1 < len && ASCII_PUNCT_RE.test(source[j + 1])) {
+        j += 2;
+        continue;
+      }
+      if (ch === '(') {
+        parenDepth++;
+        j++;
+        continue;
+      }
+      if (ch === ')') {
+        if (parenDepth === 0) break;
+        parenDepth--;
+        j++;
+        continue;
+      }
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') break;
+      j++;
+    }
+    if (parenDepth !== 0) return null;
+    target = unescapeMarkdownPunct(source.slice(destStart, j));
+  }
+
+  const afterDest = j;
+  j = skipInlineWs(source, j);
+  if (j === -1 || j >= len) return null;
+  if (source[j] === ')') {
+    return { target, destStart, endIndex: j + 1 };
+  }
+
+  if (j === afterDest) return null;
+  if (source[j] !== '"' && source[j] !== "'" && source[j] !== '(') return null;
+  j = consumeLinkTitle(source, j);
+  if (j === -1) return null;
+  j = skipInlineWs(source, j);
+  if (j === -1 || j >= len || source[j] !== ')') return null;
+  return { target, destStart, endIndex: j + 1 };
+}
+
+function parseReferenceDefinition(source, start) {
+  const len = source.length;
+  let j = start;
+  let spaces = 0;
+  while (j < len && source[j] === ' ' && spaces < 3) {
+    spaces++;
+    j++;
+  }
+  if (j >= len || source[j] !== '[') return null;
+  j++;
+  if (j < len && source[j] === '^') return null;
+
+  let hasNonWs = false;
+  while (j < len) {
+    const ch = source[j];
+    if (ch === '\\' && j + 1 < len && ASCII_PUNCT_RE.test(source[j + 1])) {
+      hasNonWs = true;
+      j += 2;
+      continue;
+    }
+    if (ch === '[') return null;
+    if (ch === ']') break;
+    if (ch === '\n') {
+      let k = j + 1;
+      while (k < len && (source[k] === ' ' || source[k] === '\t' || source[k] === '\r')) k++;
+      if (k < len && source[k] === '\n') return null;
+    } else if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+      hasNonWs = true;
+    }
+    j++;
+  }
+  if (!hasNonWs || j >= len || source[j] !== ']' || source[j + 1] !== ':') return null;
+  j += 2;
+
+  while (j < len && (source[j] === ' ' || source[j] === '\t')) j++;
+  if (j < len && (source[j] === '\r' || source[j] === '\n')) {
+    if (source[j] === '\r' && source[j + 1] === '\n') j += 2;
+    else j++;
+    while (j < len && (source[j] === ' ' || source[j] === '\t')) j++;
+  }
+  if (j >= len || source[j] === '\n' || source[j] === '\r') return null;
+
+  const destStart = j;
+  let target = '';
+  if (source[j] === '<') {
+    j++;
+    const innerStart = j;
+    while (j < len) {
+      const ch = source[j];
+      if (ch === '\n' || ch === '\r' || ch === '<') return null;
+      if (ch === '\\' && j + 1 < len && ASCII_PUNCT_RE.test(source[j + 1])) {
+        j += 2;
+        continue;
+      }
+      if (ch === '>') break;
+      j++;
+    }
+    if (j >= len || source[j] !== '>') return null;
+    target = unescapeMarkdownPunct(source.slice(innerStart, j));
+    j++;
+  } else {
+    while (j < len) {
+      const ch = source[j];
+      if (ch === '\\' && j + 1 < len && ASCII_PUNCT_RE.test(source[j + 1])) {
+        j += 2;
+        continue;
+      }
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') break;
+      j++;
+    }
+    target = unescapeMarkdownPunct(source.slice(destStart, j));
+  }
+
+  if (!target) return null;
+
+  const afterDest = j;
+  while (j < len && (source[j] === ' ' || source[j] === '\t')) j++;
+  if (j >= len || source[j] === '\n' || source[j] === '\r') {
+    const endIndex =
+      j < len && source[j] === '\r' && source[j + 1] === '\n'
+        ? j + 2
+        : j < len && (source[j] === '\n' || source[j] === '\r')
+          ? j + 1
+          : len;
+    return { target, destStart, endIndex };
+  }
+
+  if (j === afterDest) return null;
+  if (source[j] !== '"' && source[j] !== "'" && source[j] !== '(') return null;
+  j = consumeLinkTitle(source, j);
+  if (j === -1) return null;
+  while (j < len && (source[j] === ' ' || source[j] === '\t')) j++;
+  if (j < len && source[j] !== '\n' && source[j] !== '\r') return null;
+  const endIndex =
+    j < len && source[j] === '\r' && source[j + 1] === '\n'
+      ? j + 2
+      : j < len && (source[j] === '\n' || source[j] === '\r')
+        ? j + 1
+        : len;
+  return { target, destStart, endIndex };
+}
+
+function findClosingCodeSpan(source, start, tickCount) {
+  const len = source.length;
+  let j = start;
+  while (j < len) {
+    if (source[j] === '\n') {
+      let k = j + 1;
+      while (k < len && (source[k] === ' ' || source[k] === '\t' || source[k] === '\r')) k++;
+      if (k < len && source[k] === '\n') return -1;
+      j++;
+      continue;
+    }
+    if (source[j] === '`') {
+      let count = 0;
+      while (j + count < len && source[j + count] === '`') count++;
+      if (count === tickCount) return j + count;
+      j += count;
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+
+export function findMarkdownLinks(source) {
+  const hits = [];
+  const len = source.length;
+  let i = 0;
+
+  if (source.startsWith('---\n') || source.startsWith('---\r\n')) {
+    const fmStart = source.indexOf('\n') + 1;
+    const fmClose = /\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(source.slice(fmStart));
+    if (fmClose) {
+      i = fmStart + fmClose.index + fmClose[0].length;
+    }
+  }
+
+  let atLineStart = true;
+  let fence = null;
+  const bracketStack = [];
+
+  while (i < len) {
+    if (atLineStart) {
+      const nl = source.indexOf('\n', i);
+      const lineEnd = nl === -1 ? len : nl;
+      const rawLine = source.slice(i, lineEnd);
+      const lineText = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+      const bq = stripBlockquotePrefix(lineText);
+
+      if (fence !== null) {
+        if (bq.depth >= fence.quoteDepth) {
+          const closeMatch = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(bq.rest);
+          if (
+            closeMatch &&
+            closeMatch[1][0] === fence.char &&
+            closeMatch[1].length >= fence.length
+          ) {
+            fence = null;
+          }
+          i = nl === -1 ? len : nl + 1;
+          continue;
+        }
+        fence = null;
+      }
+
+      const openMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(bq.rest);
+      if (openMatch && (openMatch[1][0] !== '`' || !openMatch[2].includes('`'))) {
+        fence = {
+          char: openMatch[1][0],
+          length: openMatch[1].length,
+          quoteDepth: bq.depth,
+        };
+        bracketStack.length = 0;
+        i = nl === -1 ? len : nl + 1;
+        continue;
+      }
+
+      if (/^[ \t]*$/.test(bq.rest)) {
+        bracketStack.length = 0;
+        i = nl === -1 ? len : nl + 1;
+        continue;
+      }
+
+      const refDef = parseReferenceDefinition(source, i + bq.offset);
+      if (refDef) {
+        hits.push({
+          target: refDef.target,
+          line: lineNumberAt(source, refDef.destStart),
+          kind: 'reference',
+        });
+        bracketStack.length = 0;
+        i = refDef.endIndex;
+        atLineStart = true;
+        continue;
+      }
+
+      i += bq.offset;
+      atLineStart = false;
+      continue;
+    }
+
+    const ch = source[i];
+
+    if (ch === '\n') {
+      i++;
+      atLineStart = true;
+      continue;
+    }
+
+    if (ch === '\\' && i + 1 < len && source[i + 1] !== '\n' && source[i + 1] !== '\r') {
+      i += 2;
+      continue;
+    }
+
+    if (ch === '<' && source.startsWith('<!--', i)) {
+      const close = source.indexOf('-->', i + 4);
+      if (close !== -1) {
+        i = close + 3;
+      } else {
+        i += 4;
+      }
+      continue;
+    }
+
+    if (ch === '`') {
+      let tickCount = 0;
+      while (i + tickCount < len && source[i + tickCount] === '`') tickCount++;
+      const spanEnd = findClosingCodeSpan(source, i + tickCount, tickCount);
+      if (spanEnd !== -1) {
+        i = spanEnd;
+      } else {
+        i += tickCount;
+      }
+      continue;
+    }
+
+    if (ch === '[') {
+      bracketStack.push(i);
+      i++;
+      continue;
+    }
+
+    if (ch === ']') {
+      if (bracketStack.length > 0) {
+        bracketStack.pop();
+        if (source[i + 1] === '(') {
+          const parsed = parseInlineDestination(source, i + 2);
+          if (parsed) {
+            if (parsed.target) {
+              hits.push({
+                target: parsed.target,
+                line: lineNumberAt(source, parsed.destStart),
+                kind: 'inline',
+              });
+            }
+            i = parsed.endIndex;
+            continue;
+          }
+        }
+      }
+      i++;
+      continue;
+    }
+
+    i++;
+  }
+
+  return hits;
+}

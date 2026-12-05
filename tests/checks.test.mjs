@@ -46,7 +46,7 @@ function runCli(args, cwd, extraEnv = {}) {
   }
 }
 
-test('clean repository passes all four checks', () => {
+test('clean repository passes all checks', () => {
   const dir = makeTempRepo({
     'src/app.ts': [
       'export function sum(a: number, b: number) {',
@@ -88,7 +88,11 @@ test('clean repository passes all four checks', () => {
     '.github/workflows/ci.yml': '# workflow comment allowed when yaml is not opted in\nname: CI\n',
     'supabase/migrations/20261204120000_init.sql': 'select 1;\n',
     'docs/urls.md': 'See https://example.com/home/2026/news and https://example.com/Users/profile\n',
-    'docs/ticket.md': 'Generic team key ABC-42 is allowed unless configured\n',
+    'docs/ticket.md': [
+      'Generic team key ABC-42 is allowed unless configured',
+      'See [urls](./urls.md#top), [root](../AGENTS.md?plain=1), [docs](.), and [route](/site/route).',
+      '',
+    ].join('\n'),
     'AGENTS.md': '# Working here\n\n- Run repository checks before committing.\n',
   });
 
@@ -390,6 +394,88 @@ test('red test: thin-agents-md fails on root AGENTS.md, nested AGENTS.md, and CL
   }
 });
 
+test('red test: no-broken-links catches missing files, case mismatches, root escapes, gitignored targets, and trailing slash on files', () => {
+  const dir = makeTempRepo({
+    '.gitignore': 'dist/\n',
+    'README.md': [
+      '# Project',
+      'Valid: [guide](./docs/my%20guide.md#intro), [dir](./docs/), [dir2](./docs), [lock](./package-lock.json), [ext](https://example.com/404), [route](/app/home), [anchor](#project).',
+      'Ignored in code: `[missing](./fake.md)`',
+      '```md',
+      '[fenced](./fake-fence.md)',
+      '```',
+      'Broken file: [audit](./docs/audits/deleted.md)',
+      'Broken dir slash: [readme-dir](./README.md/)',
+      'Broken gitignored: [build](./dist/bundle.js)',
+      'Broken image: ![shot](./assets/missing.png)',
+      '[broken-ref]: ./docs/gone.md',
+      '',
+    ].join('\n'),
+    'docs/my guide.md': [
+      '# Guide',
+      'Valid parent: [readme](../README.md) and [root](..).',
+      'Case mismatch: [wrong-case](../readme.md)',
+      'Escapes root: [escape](../../outside.md)',
+      '',
+    ].join('\n'),
+    'docs/ignored-fixture.md': '[broken](./does-not-exist.md)\n',
+    'docs/page.mdx': '[missing-mdx](./nope.md)\n',
+    'dist/bundle.js': 'export const built = 1;\n',
+    'package-lock.json': '{}\n',
+    'repo-guard.json': JSON.stringify({
+      markdownLinks: {
+        ignore: ['docs/ignored-fixture.md'],
+      },
+    }),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'no-broken-links:README.md:10',
+        'no-broken-links:README.md:11',
+        'no-broken-links:README.md:7',
+        'no-broken-links:README.md:8',
+        'no-broken-links:README.md:9',
+        'no-broken-links:docs/my guide.md:3',
+        'no-broken-links:docs/my guide.md:4',
+      ],
+    );
+    const escapeViolation = result.violations.find(
+      (v) => v.file === 'docs/my guide.md' && v.line === 4,
+    );
+    assert.match(escapeViolation.message, /escapes the repository root/);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        markdownLinks: {
+          ignore: ['docs/ignored-fixture.md'],
+          extensions: ['.md', '.mdx'],
+        },
+      }),
+    );
+    const withMdx = runIsolated({ rootDir: dir });
+    assert.ok(
+      withMdx.violations.some((v) => v.rule === 'no-broken-links' && v.file === 'docs/page.mdx'),
+    );
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        markdownLinks: { enabled: false },
+      }),
+    );
+    const disabled = runIsolated({ rootDir: dir });
+    assert.equal(disabled.ok, true, JSON.stringify(disabled.violations, null, 2));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('CLI exit codes: 0 on pass, 1 on violation, 2 on bad usage or config', () => {
   const dir = makeTempRepo({ 'src/ok.js': 'export const a = 1;\n' });
   try {
@@ -417,6 +503,14 @@ test('CLI exit codes: 0 on pass, 1 on violation, 2 on bad usage or config', () =
     const badCfgRes = runCli(['--root', dir], dir);
     assert.equal(badCfgRes.status, 2);
     assert.match(badCfgRes.stderr, /comments\.allow/);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ markdownLinks: { enabled: 'yes' } }),
+    );
+    const badLinkCfgRes = runCli(['--root', dir], dir);
+    assert.equal(badLinkCfgRes.status, 2);
+    assert.match(badLinkCfgRes.stderr, /markdownLinks\.enabled/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

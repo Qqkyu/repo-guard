@@ -5,6 +5,7 @@ import {
   findAstroComments,
   findCssComments,
   findJsComments,
+  findMarkdownLinks,
   findPythonComments,
   findShellComments,
   findYamlComments,
@@ -235,5 +236,58 @@ test('findYamlComments detects YAML comments while ignoring strings, apostrophes
   assert.deepEqual(
     hits.map((h) => h.line),
     [1, 6, 9, 16],
+  );
+});
+
+test('findMarkdownLinks extracts inline, image, nested, angle-bracket, and reference links while skipping code and comments', () => {
+  const md = [
+    '---',
+    'title: Example',
+    'ref: [frontmatter](./ignored-frontmatter.md)',
+    '---',
+    '',
+    'See [guide](./docs/guide.md) and ![logo](./assets/logo.png "Logo").',
+    'Nested [![badge](./assets/badge.svg)](./docs/nested.md).',
+    'Parens [wiki](./docs/foo_(bar).md) and angle [sp](<./docs/my guide.md> \'My Guide\').',
+    'Inline code `[ignored](./nope1.md)` and ``[also](./nope2.md)`` and ```inline``` [real](./real.md).',
+    'Escaped \\[not-a-link](./nope3.md) and stray ` backtick then [caught](./caught.md).',
+    '<!-- [commented](./nope4.md) -->',
+    '```markdown',
+    '[fenced](./nope5.md)',
+    '[fenced-ref]: ./nope6.md',
+    '```',
+    '~~~~',
+    '[tilde-fenced](./nope7.md)',
+    '~~~~',
+    '> ```',
+    '> [quoted-fence](./nope8.md)',
+    '> ```',
+    '> [quoted-real](./quoted.md)',
+    '',
+    '[^1]: Footnote with [fn-link](./fn.md)',
+    '[prose]: this is not a reference link definition',
+    '[ref-one]: ./docs/ref1.md "Ref 1"',
+    '[ref-two]:',
+    '  <./docs/ref 2.md>',
+    '[not-a-link](not a valid bare target)',
+  ].join('\n');
+
+  const hits = findMarkdownLinks(md);
+  assert.deepEqual(
+    hits.map((h) => [h.line, h.kind, h.target]),
+    [
+      [6, 'inline', './docs/guide.md'],
+      [6, 'inline', './assets/logo.png'],
+      [7, 'inline', './assets/badge.svg'],
+      [7, 'inline', './docs/nested.md'],
+      [8, 'inline', './docs/foo_(bar).md'],
+      [8, 'inline', './docs/my guide.md'],
+      [9, 'inline', './real.md'],
+      [10, 'inline', './caught.md'],
+      [22, 'inline', './quoted.md'],
+      [24, 'inline', './fn.md'],
+      [26, 'reference', './docs/ref1.md'],
+      [28, 'reference', './docs/ref 2.md'],
+    ],
   );
 });
