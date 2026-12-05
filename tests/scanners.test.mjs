@@ -5,6 +5,7 @@ import {
   findCssComments,
   findJsComments,
   findPythonComments,
+  findShellComments,
 } from '../src/scanners.mjs';
 
 test('findJsComments ignores strings, templates, regexes, and shebangs', () => {
@@ -99,4 +100,23 @@ test('findPythonComments ignores strings and shebangs and catches hash comments'
   const hits = findPythonComments(py);
   assert.equal(hits.length, 1);
   assert.equal(hits[0].line, 6);
+});
+
+test('findShellComments ignores shebangs, strings, parameter lengths, and mid-word hashes', () => {
+  const sh = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'echo "$# ${#HOME} ${HOME#/*} foo#bar \\#lit"',
+    "echo '# single quoted'",
+    'echo "# double quoted"',
+    'url=https://example.com#section',
+    'echo ok # real inline comment',
+    '# real full-line comment',
+  ].join('\n');
+
+  const hits = findShellComments(sh);
+  assert.deepEqual(
+    hits.map((h) => h.line),
+    [7, 8],
+  );
 });
