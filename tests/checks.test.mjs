@@ -57,8 +57,6 @@ test('clean repository passes all four checks', () => {
     'src/ok.ts': [
       '// eslint-disable-next-line no-console',
       'console.log(1);',
-      '// approved by the owner on 2026-12-04',
-      '// kept intentionally after owner sign-off',
       'export const y = 2;',
       '',
     ].join('\n'),
@@ -141,7 +139,7 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
   }
 });
 
-test('red test: opt-in YAML comment scanning via comments.extraExtensions and owner approval on docstrings', () => {
+test('red test: opt-in YAML comment scanning via comments.extraExtensions and per-comment allowlist', () => {
   const dir = makeTempRepo({
     '.maestro/flow.yml': [
       '# yaml-language-server: $schema=https://example.com/schema.json',
@@ -150,8 +148,19 @@ test('red test: opt-in YAML comment scanning via comments.extraExtensions and ow
       '',
     ].join('\n'),
     '.github/workflows/ci.yml': '# ignored workflow comment\nname: CI\n',
+    'src/auth.ts': [
+      '// Safari drops SameSite cookies on redirect.',
+      'export const ok = true;',
+      '// unapproved sibling comment in same file',
+      '',
+    ].join('\n'),
+    'src/other.ts': '// Safari drops SameSite cookies on redirect.\nexport const x = 1;\n',
+    'src/inline-legacy.ts': [
+      '// approved by the owner on 2026-12-05',
+      'export const legacy = 1;',
+      '',
+    ].join('\n'),
     'scripts/approved.py': [
-      '# approved by the owner on 2026-12-05',
       '"""Approved module docstring."""',
       'x = 1',
       '',
@@ -160,6 +169,16 @@ test('red test: opt-in YAML comment scanning via comments.extraExtensions and ow
       comments: {
         extraExtensions: ['.yml', '.yaml'],
         ignore: ['.github/**'],
+        allow: [
+          {
+            file: 'src/auth.ts',
+            text: 'Safari drops SameSite cookies on redirect.',
+          },
+          {
+            file: 'scripts/approved.py',
+            text: 'Approved module docstring.',
+          },
+        ],
       },
     }),
   });
@@ -168,8 +187,13 @@ test('red test: opt-in YAML comment scanning via comments.extraExtensions and ow
     const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, false);
     assert.deepEqual(
-      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`),
-      ['no-comments:.maestro/flow.yml:3'],
+      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'no-comments:.maestro/flow.yml:3',
+        'no-comments:src/auth.ts:3',
+        'no-comments:src/inline-legacy.ts:1',
+        'no-comments:src/other.ts:1',
+      ],
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -377,6 +401,14 @@ test('CLI exit codes: 0 on pass, 1 on violation, 2 on bad usage or config', () =
     assert.equal(helpRes.status, 0);
     assert.match(helpRes.stdout, /Usage: repo-guard/);
     assert.match(helpRes.stdout, /REPO_GUARD_FORBIDDEN_WORDS/);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ comments: { allow: [{ file: 'src/ok.js', wrong: 'x' }] } }),
+    );
+    const badCfgRes = runCli(['--root', dir], dir);
+    assert.equal(badCfgRes.status, 2);
+    assert.match(badCfgRes.stderr, /comments\.allow/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

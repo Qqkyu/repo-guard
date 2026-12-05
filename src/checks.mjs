@@ -12,8 +12,6 @@ import {
   lineNumberAt,
 } from './scanners.mjs';
 
-const OWNER_APPROVAL_RE = /approved by the owner on \d{4}-\d{2}-\d{2}/i;
-
 const JS_DIRECTIVE_RE =
   /^[\s*]*(?:eslint-(?:disable|enable)\b|eslint\s|global\s|@ts-(?:expect-error|ignore|nocheck|check)\b|@jest-environment\b|@vitest-environment\b|\/\s*<reference\b|prettier-ignore\b|biome-ignore\b|oxlint-disable\b|(?:istanbul|c8|v8)\s+ignore\b|vite-ignore\b|webpack(?:ChunkName|Ignore)\b)/;
 
@@ -101,6 +99,24 @@ function scanCommentsForExt(source, ext, config) {
   return { hits: findJsComments(source, { jsx }), directiveRe: JS_DIRECTIVE_RE };
 }
 
+function normalizeCommentText(value) {
+  return value.replace(/\r\n/g, '\n').trim();
+}
+
+function buildCommentAllowMap(entries) {
+  const map = new Map();
+  for (const entry of entries ?? []) {
+    const file = normalizePath(entry.file);
+    let set = map.get(file);
+    if (!set) {
+      set = new Set();
+      map.set(file, set);
+    }
+    set.add(normalizeCommentText(entry.text));
+  }
+  return map;
+}
+
 export function checkComments(files, rootDir, config) {
   if (!config.comments.enabled) return [];
   const violations = [];
@@ -110,6 +126,7 @@ export function checkComments(files, rootDir, config) {
     ),
   );
   const ignored = compileGlobs(config.comments.ignore);
+  const allowedByFile = buildCommentAllowMap(config.comments.allow);
 
   for (const file of files) {
     const rel = normalizePath(file);
@@ -131,17 +148,17 @@ export function checkComments(files, rootDir, config) {
     }
 
     const { hits, directiveRe } = scanCommentsForExt(source, ext, config);
-    let approvedNextLine = -1;
+    const allowedTexts = allowedByFile.get(rel);
 
     for (const hit of hits) {
-      if (OWNER_APPROVAL_RE.test(hit.body)) {
-        approvedNextLine = hit.line + 1;
-        continue;
-      }
-      if (hit.line === approvedNextLine) {
-        continue;
-      }
       if (hit.kind !== 'docstring' && directiveRe.test(hit.body)) {
+        continue;
+      }
+      if (
+        allowedTexts &&
+        (allowedTexts.has(normalizeCommentText(hit.body)) ||
+          allowedTexts.has(normalizeCommentText(hit.text)))
+      ) {
         continue;
       }
       violations.push({
@@ -150,8 +167,8 @@ export function checkComments(files, rootDir, config) {
         line: hit.line,
         message:
           hit.kind === 'docstring'
-            ? 'Remove this Python docstring and put the reason in the commit message (or reference __doc__ for CLI help, or get owner approval with "approved by the owner on YYYY-MM-DD").'
-            : 'Remove this code comment and put the reason in the commit message (or get owner approval with "approved by the owner on YYYY-MM-DD").',
+            ? 'Remove this Python docstring and put the reason in the commit message (or reference __doc__ for CLI help, or add it to comments.allow in repo-guard.json).'
+            : 'Remove this code comment and put the reason in the commit message (or add it to comments.allow in repo-guard.json).',
       });
     }
   }

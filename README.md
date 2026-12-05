@@ -4,7 +4,7 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 
 ## Checks
 
-1. `no-comments`: rejects code comments in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`, `.astro`, `.css`, `.scss`, `.py` (including docstrings, except module docstrings when `__doc__` is referenced), `.sh`, and extensionless shebang scripts (shell, Python, Node/Deno/Bun). Optional YAML (`.yml`, `.yaml`) comment scanning is available via `comments.extraExtensions`. Allows shebangs, tool directives (`eslint-*`, `@ts-*`, `noqa`, `type: ignore`, `shellcheck`, `yaml-language-server:`, etc.), and lines marked `approved by the owner on YYYY-MM-DD`.
+1. `no-comments`: rejects code comments in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`, `.astro`, `.css`, `.scss`, `.py` (including docstrings, except module docstrings when `__doc__` is referenced), `.sh`, and extensionless shebang scripts (shell, Python, Node/Deno/Bun). Optional YAML (`.yml`, `.yaml`) comment scanning is available via `comments.extraExtensions`. Allows shebangs, tool directives (`eslint-*`, `@ts-*`, `noqa`, `type: ignore`, `shellcheck`, `yaml-language-server:`, etc.), and individual comments listed in `comments.allow`.
 2. `no-dated-files`: rejects dated filenames (`YYYY-MM-DD` / `YYYYMMDD`) outside allowlisted globs (`**/migrations/**` by default).
 3. `no-personal-leaks`: rejects agent-ops and dump paths (`**/agent-notes.md`, `**/agent-notes/**`, `**/HANDOFF.md`, `**/handoff/**`, `**/resume-note.md`, `**/council/**`, `.impeccable/**`, `**/research/**`, `docs/audits/**`, `docs/plans/**`, `**/research_notes/**`) and local machine, tracker, or harness references (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, `linear.app/`, `OpenChamber`, `T3 Code`), plus any configured `forbiddenWords` or `extraPatterns`.
 4. `thin-agents-md`: checks that `**/AGENTS.md` and `**/CLAUDE.md` stay at or under 30 lines and contain no fenced code blocks.
@@ -34,6 +34,12 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
     "enabled": true,
     "ignore": ["vendor/**"],
     "extraExtensions": [".yml", ".yaml"],
+    "allow": [
+      {
+        "file": "src/auth.ts",
+        "text": "Safari drops SameSite cookies on redirect; keep this hop on the same origin."
+      }
+    ],
     "checkShebangs": true,
     "pythonDocstrings": true
   },
