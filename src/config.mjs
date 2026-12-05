@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 export const DEFAULT_CONFIG = {
   ignore: [
@@ -52,6 +53,7 @@ export const DEFAULT_CONFIG = {
       'docs/plans/**',
       '**/research_notes/**',
     ],
+    forbiddenWords: [],
     extraPatterns: [],
   },
   agentsMd: {
@@ -114,6 +116,9 @@ function validateConfigShape(raw, sourceLabel) {
   if (raw.personalLeaks?.forbiddenPaths !== undefined) {
     assertStringArray(raw.personalLeaks.forbiddenPaths, 'personalLeaks.forbiddenPaths');
   }
+  if (raw.personalLeaks?.forbiddenWords !== undefined) {
+    assertStringArray(raw.personalLeaks.forbiddenWords, 'personalLeaks.forbiddenWords');
+  }
   if (raw.personalLeaks?.extraPatterns !== undefined) {
     assertStringArray(raw.personalLeaks.extraPatterns, 'personalLeaks.extraPatterns');
   }
@@ -128,12 +133,60 @@ function validateConfigShape(raw, sourceLabel) {
   }
 }
 
-function mergeList(base, extra) {
-  if (!extra) return [...base];
-  return [...new Set([...base, ...extra])];
+function mergeLists(...lists) {
+  const out = [];
+  const seen = new Set();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const item of list) {
+      if (!seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+  }
+  return out;
 }
 
-export function loadConfig({ rootDir, configPath } = {}) {
+function resolveUserConfig(userConfigPath, env) {
+  if (userConfigPath === null || userConfigPath === false || userConfigPath === '') {
+    return { path: null, required: false };
+  }
+  if (typeof userConfigPath === 'string') {
+    return { path: resolve(userConfigPath), required: true };
+  }
+  if (env.REPO_GUARD_USER_CONFIG !== undefined) {
+    if (env.REPO_GUARD_USER_CONFIG === '') {
+      return { path: null, required: false };
+    }
+    return { path: resolve(env.REPO_GUARD_USER_CONFIG), required: true };
+  }
+  const base = env.XDG_CONFIG_HOME || join(homedir(), '.config');
+  return { path: join(base, 'repo-guard', 'config.json'), required: false };
+}
+
+function parseEnvForbiddenWords(env) {
+  const raw = env.REPO_GUARD_FORBIDDEN_WORDS;
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function loadConfig({ rootDir, configPath, userConfigPath, env = process.env } = {}) {
+  const userTarget = resolveUserConfig(userConfigPath, env);
+  let userRaw = {};
+  if (userTarget.path) {
+    if (userTarget.required && !existsSync(userTarget.path)) {
+      throw new Error(`User config file not found: ${userTarget.path}`);
+    }
+    if (existsSync(userTarget.path)) {
+      userRaw = readJsonFile(userTarget.path);
+      validateConfigShape(userRaw, userTarget.path);
+    }
+  }
+
   const repoConfigFile = configPath
     ? resolve(rootDir, configPath)
     : resolve(rootDir, 'repo-guard.json');
@@ -150,37 +203,76 @@ export function loadConfig({ rootDir, configPath } = {}) {
     validateConfigShape(repoRaw, repoConfigFile);
   }
 
+  const envForbiddenWords = parseEnvForbiddenWords(env);
+
   return {
-    ignore: mergeList(DEFAULT_CONFIG.ignore, repoRaw.ignore),
+    ignore: mergeLists(DEFAULT_CONFIG.ignore, userRaw.ignore, repoRaw.ignore),
     comments: {
-      enabled: repoRaw.comments?.enabled ?? DEFAULT_CONFIG.comments.enabled,
-      ignore: mergeList(DEFAULT_CONFIG.comments.ignore, repoRaw.comments?.ignore),
-      extensions: repoRaw.comments?.extensions
-        ? [...repoRaw.comments.extensions]
-        : [...DEFAULT_CONFIG.comments.extensions],
+      enabled:
+        repoRaw.comments?.enabled ?? userRaw.comments?.enabled ?? DEFAULT_CONFIG.comments.enabled,
+      ignore: mergeLists(
+        DEFAULT_CONFIG.comments.ignore,
+        userRaw.comments?.ignore,
+        repoRaw.comments?.ignore,
+      ),
+      extensions: [
+        ...(repoRaw.comments?.extensions ??
+          userRaw.comments?.extensions ??
+          DEFAULT_CONFIG.comments.extensions),
+      ],
     },
     datedFiles: {
-      enabled: repoRaw.datedFiles?.enabled ?? DEFAULT_CONFIG.datedFiles.enabled,
-      allow: mergeList(DEFAULT_CONFIG.datedFiles.allow, repoRaw.datedFiles?.allow),
+      enabled:
+        repoRaw.datedFiles?.enabled ??
+        userRaw.datedFiles?.enabled ??
+        DEFAULT_CONFIG.datedFiles.enabled,
+      allow: mergeLists(
+        DEFAULT_CONFIG.datedFiles.allow,
+        userRaw.datedFiles?.allow,
+        repoRaw.datedFiles?.allow,
+      ),
     },
     personalLeaks: {
-      enabled: repoRaw.personalLeaks?.enabled ?? DEFAULT_CONFIG.personalLeaks.enabled,
-      ignore: mergeList(DEFAULT_CONFIG.personalLeaks.ignore, repoRaw.personalLeaks?.ignore),
-      forbiddenPaths: mergeList(
+      enabled:
+        repoRaw.personalLeaks?.enabled ??
+        userRaw.personalLeaks?.enabled ??
+        DEFAULT_CONFIG.personalLeaks.enabled,
+      ignore: mergeLists(
+        DEFAULT_CONFIG.personalLeaks.ignore,
+        userRaw.personalLeaks?.ignore,
+        repoRaw.personalLeaks?.ignore,
+      ),
+      forbiddenPaths: mergeLists(
         DEFAULT_CONFIG.personalLeaks.forbiddenPaths,
+        userRaw.personalLeaks?.forbiddenPaths,
         repoRaw.personalLeaks?.forbiddenPaths,
       ),
-      extraPatterns: mergeList(
+      forbiddenWords: mergeLists(
+        DEFAULT_CONFIG.personalLeaks.forbiddenWords,
+        userRaw.personalLeaks?.forbiddenWords,
+        repoRaw.personalLeaks?.forbiddenWords,
+        envForbiddenWords,
+      ),
+      extraPatterns: mergeLists(
         DEFAULT_CONFIG.personalLeaks.extraPatterns,
+        userRaw.personalLeaks?.extraPatterns,
         repoRaw.personalLeaks?.extraPatterns,
       ),
     },
     agentsMd: {
-      enabled: repoRaw.agentsMd?.enabled ?? DEFAULT_CONFIG.agentsMd.enabled,
-      paths: repoRaw.agentsMd?.paths ? [...repoRaw.agentsMd.paths] : [...DEFAULT_CONFIG.agentsMd.paths],
-      maxLines: repoRaw.agentsMd?.maxLines ?? DEFAULT_CONFIG.agentsMd.maxLines,
+      enabled:
+        repoRaw.agentsMd?.enabled ?? userRaw.agentsMd?.enabled ?? DEFAULT_CONFIG.agentsMd.enabled,
+      paths: [
+        ...(repoRaw.agentsMd?.paths ?? userRaw.agentsMd?.paths ?? DEFAULT_CONFIG.agentsMd.paths),
+      ],
+      maxLines:
+        repoRaw.agentsMd?.maxLines ??
+        userRaw.agentsMd?.maxLines ??
+        DEFAULT_CONFIG.agentsMd.maxLines,
       forbidCodeBlocks:
-        repoRaw.agentsMd?.forbidCodeBlocks ?? DEFAULT_CONFIG.agentsMd.forbidCodeBlocks,
+        repoRaw.agentsMd?.forbidCodeBlocks ??
+        userRaw.agentsMd?.forbidCodeBlocks ??
+        DEFAULT_CONFIG.agentsMd.forbidCodeBlocks,
     },
   };
 }

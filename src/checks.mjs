@@ -27,7 +27,6 @@ const DEFAULT_LEAK_PATTERNS = [
   { label: 'Linux home path', regex: /(?:^|[\s"'`(=:,;])(\/home\/[A-Za-z_][A-Za-z0-9_.-]*)/ },
   { label: 'Windows home path', regex: /C:\\Users\\[A-Za-z_][A-Za-z0-9_.-]*/ },
   { label: 'Linear workspace URL', regex: /linear\.app\// },
-  { label: 'Linear issue key', regex: /\bQQK-\d+\b/ },
   { label: 'OpenChamber reference', regex: /\bOpenChamber\b/ },
   { label: 'T3 Code reference', regex: /\bT3 Code\b/ },
 ];
@@ -154,11 +153,27 @@ export function checkDatedFiles(files, config) {
   return violations;
 }
 
+function buildForbiddenWordPattern(word) {
+  const trimmed = word.trim();
+  if (!trimmed) return null;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const prefix = /^[A-Za-z0-9_]/.test(trimmed) ? '(?<![A-Za-z0-9_])' : '';
+  const suffix = /[A-Za-z0-9_]$/.test(trimmed) ? '(?![A-Za-z0-9_])' : '';
+  return {
+    label: 'forbidden term',
+    regex: new RegExp(`${prefix}${escaped}${suffix}`, 'i'),
+  };
+}
+
 export function checkPersonalLeaks(files, rootDir, config) {
   if (!config.personalLeaks.enabled) return [];
   const violations = [];
   const ignored = compileGlobs(config.personalLeaks.ignore);
   const forbiddenPaths = compileGlobs(config.personalLeaks.forbiddenPaths);
+
+  const forbiddenWordPatterns = (config.personalLeaks.forbiddenWords ?? [])
+    .map(buildForbiddenWordPattern)
+    .filter(Boolean);
 
   const extraPatterns = config.personalLeaks.extraPatterns.map((pattern) => {
     try {
@@ -167,7 +182,7 @@ export function checkPersonalLeaks(files, rootDir, config) {
       throw new Error(`Invalid regex in personalLeaks.extraPatterns ("${pattern}"): ${err.message}`);
     }
   });
-  const patterns = [...DEFAULT_LEAK_PATTERNS, ...extraPatterns];
+  const patterns = [...DEFAULT_LEAK_PATTERNS, ...forbiddenWordPatterns, ...extraPatterns];
 
   for (const file of files) {
     const rel = normalizePath(file);

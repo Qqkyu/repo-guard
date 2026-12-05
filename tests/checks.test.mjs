@@ -19,10 +19,20 @@ function makeTempRepo(files = {}) {
   return dir;
 }
 
-function runCli(args, cwd) {
+function runIsolated(opts) {
+  return runChecks({ userConfigPath: null, env: {}, ...opts });
+}
+
+function runCli(args, cwd, extraEnv = {}) {
   try {
     const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], {
       cwd,
+      env: {
+        ...process.env,
+        REPO_GUARD_USER_CONFIG: '',
+        REPO_GUARD_FORBIDDEN_WORDS: '',
+        ...extraEnv,
+      },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -66,11 +76,12 @@ test('clean repository passes all four checks', () => {
     ].join('\n'),
     'supabase/migrations/20261204120000_init.sql': 'select 1;\n',
     'docs/urls.md': 'See https://example.com/home/2026/news and https://example.com/Users/profile\n',
+    'docs/ticket.md': 'Generic team key ABC-42 is allowed unless configured\n',
     'AGENTS.md': '# Working here\n\n- Run repository checks before committing.\n',
   });
 
   try {
-    const result = runChecks({ rootDir: dir });
+    const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -89,7 +100,7 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
   });
 
   try {
-    const result = runChecks({ rootDir: dir });
+    const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, false);
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
@@ -119,7 +130,7 @@ test('red test: no-dated-files fails on dated docs/tests and honors allowlist', 
   });
 
   try {
-    const result = runChecks({ rootDir: dir });
+    const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, false);
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
@@ -133,7 +144,7 @@ test('red test: no-dated-files fails on dated docs/tests and honors allowlist', 
   }
 });
 
-test('red test: no-personal-leaks catches forbidden paths, built-in patterns, and extraPatterns', () => {
+test('red test: no-personal-leaks catches forbidden paths, built-in patterns, forbiddenWords, and extraPatterns', () => {
   const dir = makeTempRepo({
     'docs/agent-notes.md': '# notes\n',
     'cards/docs/agent-notes/general.md': '# card notes\n',
@@ -150,16 +161,20 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, an
     'research_notes/dump.md': '# dump\n',
     'src/leak.ts': 'export const p = "/Users/alice/dev/app";\n',
     'README.md': 'Tracked at https://linear.app/acme/issue/ABC-12\n',
-    'docs/ticket.md': 'See QQK-42\n',
+    'docs/wsl.md': 'Run wsl.exe -d Ubuntu -u devhandle -- systemctl start app\n',
+    'docs/safe-substring.md': 'mydevhandleword should not match whole-word forbiddenWords\n',
     'docs/note.md': 'Refers to SECRET_TOKEN_X\n',
     'assets/blob.bin': Buffer.from([0, 1, 2, 3, 4]),
     'repo-guard.json': JSON.stringify({
-      personalLeaks: { extraPatterns: ['SECRET_TOKEN_X'] },
+      personalLeaks: {
+        forbiddenWords: ['devhandle'],
+        extraPatterns: ['SECRET_TOKEN_X'],
+      },
     }),
   });
 
   try {
-    const res = runChecks({ rootDir: dir });
+    const res = runIsolated({ rootDir: dir });
     assert.equal(res.ok, false);
     const files = new Set(res.violations.map((v) => v.file));
     for (const expected of [
@@ -178,13 +193,69 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, an
       'research_notes/dump.md',
       'src/leak.ts',
       'README.md',
-      'docs/ticket.md',
+      'docs/wsl.md',
       'docs/note.md',
     ]) {
       assert.ok(files.has(expected), `Expected violation for ${expected}`);
     }
+    assert.equal(files.has('docs/safe-substring.md'), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('user-local config and REPO_GUARD_FORBIDDEN_WORDS env var enforce personal terms without repo config', () => {
+  const dir = makeTempRepo({
+    'docs/ops.md': 'Run wsl.exe -d Ubuntu -u localuser -- systemctl start app\n',
+    'docs/ticket.md': 'See ACME-42\n',
+    'docs/email.md': 'Contact me.private+ops@example.internal\n',
+  });
+  const xdgDir = mkdtempSync(join(tmpdir(), 'repo-guard-xdg-'));
+  const userCfgDir = join(xdgDir, 'repo-guard');
+  mkdirSync(userCfgDir, { recursive: true });
+  writeFileSync(
+    join(userCfgDir, 'config.json'),
+    JSON.stringify({
+      personalLeaks: {
+        forbiddenWords: ['localuser'],
+        extraPatterns: ['\\bACME-\\d+\\b'],
+      },
+    }),
+  );
+
+  try {
+    const cleanWithoutUserConfig = runIsolated({ rootDir: dir });
+    assert.equal(cleanWithoutUserConfig.ok, true);
+
+    const viaXdg = runChecks({
+      rootDir: dir,
+      env: {
+        XDG_CONFIG_HOME: xdgDir,
+        REPO_GUARD_FORBIDDEN_WORDS: 'me.private+ops@example.internal, ',
+      },
+    });
+    assert.equal(viaXdg.ok, false);
+    assert.deepEqual(
+      viaXdg.violations.map((v) => v.file).sort(),
+      ['docs/email.md', 'docs/ops.md', 'docs/ticket.md'],
+    );
+
+    const cliWithUserConfig = runCli(['--root', dir], dir, {
+      REPO_GUARD_USER_CONFIG: join(userCfgDir, 'config.json'),
+      REPO_GUARD_FORBIDDEN_WORDS: 'me.private+ops@example.internal',
+    });
+    assert.equal(cliWithUserConfig.status, 1);
+    assert.match(cliWithUserConfig.stderr, /docs\/ops\.md:1 \[no-personal-leaks\]/);
+    assert.match(cliWithUserConfig.stderr, /docs\/ticket\.md:1 \[no-personal-leaks\]/);
+    assert.match(cliWithUserConfig.stderr, /docs\/email\.md:1 \[no-personal-leaks\]/);
+
+    const cliMissingExplicitUserConfig = runCli(['--root', dir], dir, {
+      REPO_GUARD_USER_CONFIG: join(xdgDir, 'missing.json'),
+    });
+    assert.equal(cliMissingExplicitUserConfig.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(xdgDir, { recursive: true, force: true });
   }
 });
 
@@ -197,7 +268,7 @@ test('red test: thin-agents-md fails on root AGENTS.md, nested AGENTS.md, and CL
   });
 
   try {
-    const result = runChecks({ rootDir: dir });
+    const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, false);
     const rules = result.violations.filter((v) => v.rule === 'thin-agents-md');
     assert.equal(rules.length, 4);
@@ -228,6 +299,7 @@ test('CLI exit codes: 0 on pass, 1 on violation, 2 on bad usage or config', () =
     const helpRes = runCli(['--help'], dir);
     assert.equal(helpRes.status, 0);
     assert.match(helpRes.stdout, /Usage: repo-guard/);
+    assert.match(helpRes.stdout, /REPO_GUARD_FORBIDDEN_WORDS/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
