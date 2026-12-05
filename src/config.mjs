@@ -76,6 +76,11 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     allow: [],
   },
+  markdownLinks: {
+    enabled: true,
+    ignore: [],
+    extensions: ['.md'],
+  },
 };
 
 const ALLOWED_TOP_KEYS = new Set([
@@ -86,6 +91,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'agentsMd',
   'largeFiles',
   'roundTests',
+  'markdownLinks',
 ]);
 
 function readJsonFile(filePath) {
@@ -206,6 +212,18 @@ function validateConfigShape(raw, sourceLabel) {
   }
   if (raw.roundTests?.allow !== undefined) {
     assertStringArray(raw.roundTests.allow, 'roundTests.allow');
+  }
+  if (
+    raw.markdownLinks?.enabled !== undefined &&
+    typeof raw.markdownLinks.enabled !== 'boolean'
+  ) {
+    throw new Error('Config field "markdownLinks.enabled" must be a boolean.');
+  }
+  if (raw.markdownLinks?.ignore !== undefined) {
+    assertStringArray(raw.markdownLinks.ignore, 'markdownLinks.ignore');
+  }
+  if (raw.markdownLinks?.extensions !== undefined) {
+    assertStringArray(raw.markdownLinks.extensions, 'markdownLinks.extensions');
   }
 }
 
@@ -413,6 +431,22 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
         userRaw.roundTests?.allow,
         repoRaw.roundTests?.allow,
       ),
+    },
+    markdownLinks: {
+      enabled:
+        repoRaw.markdownLinks?.enabled ??
+        userRaw.markdownLinks?.enabled ??
+        DEFAULT_CONFIG.markdownLinks.enabled,
+      ignore: mergeLists(
+        DEFAULT_CONFIG.markdownLinks.ignore,
+        userRaw.markdownLinks?.ignore,
+        repoRaw.markdownLinks?.ignore,
+      ),
+      extensions: [
+        ...(repoRaw.markdownLinks?.extensions ??
+          userRaw.markdownLinks?.extensions ??
+          DEFAULT_CONFIG.markdownLinks.extensions),
+      ],
     },
   };
 }

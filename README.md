@@ -10,13 +10,14 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 4. `thin-agents-md`: checks that `**/AGENTS.md` and `**/CLAUDE.md` stay at or under 30 lines and contain no fenced code blocks.
 5. `no-large-files`: rejects tracked files larger than `largeFiles.maxBytes` (default `262144`, 256 KiB) outside `largeFiles.allow`, catching accidental fixture dumps, scraped data, and generated media.
 6. `no-round-tests`: rejects review-round test filenames (`round2.test.ts`, `round-4.spec.mjs`, etc.) outside `roundTests.allow` so regressions live in feature-named suites.
+7. `no-broken-links`: rejects broken relative local links in `.md` files (inline links, images, and reference link definitions) against tracked and non-ignored repository files and directories, ignoring fenced code blocks, inline code spans, HTML comments, external URLs, same-page anchors, and root-relative `/...` routes.
 
 ## Install
 
 Add as a `devDependency` pinned to a release tag:
 
 ```bash
-npm install --save-dev github:Qqkyu/repo-guard#v0.8.0
+npm install --save-dev github:Qqkyu/repo-guard#v0.9.0
 ```
 
 Run it from your check script:
@@ -70,6 +71,11 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
   "roundTests": {
     "enabled": true,
     "allow": []
+  },
+  "markdownLinks": {
+    "enabled": true,
+    "ignore": [],
+    "extensions": [".md"]
   }
 }
 ```

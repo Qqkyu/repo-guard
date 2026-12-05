@@ -6,6 +6,7 @@ import {
   checkComments,
   checkDatedFiles,
   checkLargeFiles,
+  checkMarkdownLinks,
   checkPersonalLeaks,
   checkRoundTests,
 } from './checks.mjs';
@@ -62,7 +63,8 @@ export function runChecks({ rootDir = process.cwd(), configPath, userConfigPath,
     env,
   });
   const globalIgnore = compileGlobs(config.ignore);
-  const files = listRepositoryFiles(resolvedRoot).filter((file) => !matchesAny(file, globalIgnore));
+  const allFiles = listRepositoryFiles(resolvedRoot);
+  const files = allFiles.filter((file) => !matchesAny(file, globalIgnore));
 
   const violations = [
     ...checkComments(files, resolvedRoot, config),
@@ -71,6 +73,7 @@ export function runChecks({ rootDir = process.cwd(), configPath, userConfigPath,
     ...checkAgentsMd(files, resolvedRoot, config),
     ...checkLargeFiles(files, resolvedRoot, config),
     ...checkRoundTests(files, config),
+    ...checkMarkdownLinks(files, resolvedRoot, config, allFiles),
   ];
 
   return {

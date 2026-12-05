@@ -1,11 +1,12 @@
 import { readFileSync, statSync } from 'node:fs';
-import { extname, resolve } from 'node:path';
+import { extname, posix, resolve } from 'node:path';
 import { compileGlobs, matchesAny, normalizePath } from './glob.mjs';
 import {
   detectShebangExt,
   findAstroComments,
   findCssComments,
   findJsComments,
+  findMarkdownLinks,
   findPythonComments,
   findShellComments,
   findYamlComments,
@@ -359,6 +360,98 @@ export function checkRoundTests(files, config) {
         message:
           'Name tests after the behavior or feature they verify, not after a review round. Merge regressions into feature-named suites (or allowlist under roundTests.allow in repo-guard.json).',
       });
+    }
+  }
+
+  return violations;
+}
+
+function extractRelativeMarkdownTarget(rawTarget) {
+  const trimmed = rawTarget.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('#') || trimmed.startsWith('/')) return null;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed)) return null;
+  const cutoff = trimmed.search(/[?#]/);
+  const pathOnly = cutoff === -1 ? trimmed : trimmed.slice(0, cutoff);
+  if (!pathOnly) return null;
+  try {
+    return decodeURIComponent(pathOnly);
+  } catch {
+    return pathOnly;
+  }
+}
+
+export function checkMarkdownLinks(files, rootDir, config, allFiles = files) {
+  if (!config.markdownLinks.enabled) return [];
+  const violations = [];
+  const allowedExts = new Set(config.markdownLinks.extensions.map((e) => e.toLowerCase()));
+  const ignored = compileGlobs(config.markdownLinks.ignore);
+
+  const repoFiles = new Set();
+  const repoDirs = new Set(['.']);
+  for (const file of allFiles) {
+    const normalized = normalizePath(file);
+    repoFiles.add(normalized);
+    let dir = posix.dirname(normalized);
+    while (dir && dir !== '.' && !repoDirs.has(dir)) {
+      repoDirs.add(dir);
+      dir = posix.dirname(dir);
+    }
+  }
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (matchesAny(rel, ignored)) continue;
+    if (!allowedExts.has(extname(rel).toLowerCase())) continue;
+
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+
+    const sourceDir = posix.dirname(rel);
+    const hits = findMarkdownLinks(source);
+
+    for (const hit of hits) {
+      const decoded = extractRelativeMarkdownTarget(hit.target);
+      if (decoded === null) continue;
+
+      if (decoded.startsWith('/')) {
+        violations.push({
+          rule: 'no-broken-links',
+          file: rel,
+          line: hit.line,
+          message: `Broken relative link "${hit.target}". Update or remove the link, or ignore the file under markdownLinks.ignore in repo-guard.json.`,
+        });
+        continue;
+      }
+
+      const expectsDir = decoded.endsWith('/');
+      let resolved = posix.normalize(posix.join(sourceDir, decoded));
+      if (resolved.length > 1 && resolved.endsWith('/')) {
+        resolved = resolved.slice(0, -1);
+      }
+
+      if (resolved === '..' || resolved.startsWith('../')) {
+        violations.push({
+          rule: 'no-broken-links',
+          file: rel,
+          line: hit.line,
+          message: `Broken relative link "${hit.target}" escapes the repository root. Point to a repository file or remove the link.`,
+        });
+        continue;
+      }
+
+      const exists = expectsDir
+        ? repoDirs.has(resolved)
+        : repoFiles.has(resolved) || repoDirs.has(resolved);
+
+      if (!exists) {
+        violations.push({
+          rule: 'no-broken-links',
+          file: rel,
+          line: hit.line,
+          message: `Broken relative link "${hit.target}" (resolved to "${resolved}"). Update or remove the link, or ignore the file under markdownLinks.ignore in repo-guard.json.`,
+        });
+      }
     }
   }
 
