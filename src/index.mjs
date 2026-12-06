@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import {
   checkAgentsMd,
+  checkCiTriggers,
   checkComments,
   checkDatedFiles,
   checkLargeFiles,
@@ -74,6 +75,7 @@ export function runChecks({ rootDir = process.cwd(), configPath, userConfigPath,
     ...checkLargeFiles(files, resolvedRoot, config),
     ...checkRoundTests(files, config),
     ...checkMarkdownLinks(files, resolvedRoot, config, allFiles),
+    ...checkCiTriggers(files, resolvedRoot, config),
   ];
 
   return {

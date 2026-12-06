@@ -81,6 +81,11 @@ export const DEFAULT_CONFIG = {
     ignore: [],
     extensions: ['.md'],
   },
+  ciTriggers: {
+    enabled: true,
+    allow: [],
+    branches: ['main'],
+  },
 };
 
 const ALLOWED_TOP_KEYS = new Set([
@@ -92,6 +97,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'largeFiles',
   'roundTests',
   'markdownLinks',
+  'ciTriggers',
 ]);
 
 function readJsonFile(filePath) {
@@ -224,6 +230,18 @@ function validateConfigShape(raw, sourceLabel) {
   }
   if (raw.markdownLinks?.extensions !== undefined) {
     assertStringArray(raw.markdownLinks.extensions, 'markdownLinks.extensions');
+  }
+  if (raw.ciTriggers?.enabled !== undefined && typeof raw.ciTriggers.enabled !== 'boolean') {
+    throw new Error('Config field "ciTriggers.enabled" must be a boolean.');
+  }
+  if (raw.ciTriggers?.allow !== undefined) {
+    assertStringArray(raw.ciTriggers.allow, 'ciTriggers.allow');
+  }
+  if (raw.ciTriggers?.branches !== undefined) {
+    assertStringArray(raw.ciTriggers.branches, 'ciTriggers.branches');
+    if (raw.ciTriggers.branches.length === 0) {
+      throw new Error('Config field "ciTriggers.branches" must list at least one branch.');
+    }
   }
 }
 
@@ -446,6 +464,22 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
         ...(repoRaw.markdownLinks?.extensions ??
           userRaw.markdownLinks?.extensions ??
           DEFAULT_CONFIG.markdownLinks.extensions),
+      ],
+    },
+    ciTriggers: {
+      enabled:
+        repoRaw.ciTriggers?.enabled ??
+        userRaw.ciTriggers?.enabled ??
+        DEFAULT_CONFIG.ciTriggers.enabled,
+      allow: mergeLists(
+        DEFAULT_CONFIG.ciTriggers.allow,
+        userRaw.ciTriggers?.allow,
+        repoRaw.ciTriggers?.allow,
+      ),
+      branches: [
+        ...(repoRaw.ciTriggers?.branches ??
+          userRaw.ciTriggers?.branches ??
+          DEFAULT_CONFIG.ciTriggers.branches),
       ],
     },
   };
