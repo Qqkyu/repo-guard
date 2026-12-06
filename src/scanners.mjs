@@ -626,19 +626,111 @@ export function findPythonComments(source, { docstrings = true } = {}) {
   return usesModuleDoc ? hits.filter((hit) => hit.scope !== 'module') : hits;
 }
 
-export function findShellComments(source) {
-  const hits = [];
+function consumeShellAnsiCQuote(source, start) {
   const len = source.length;
-  let i = 0;
-  let atWordStart = true;
-
-  if (source.startsWith('#!')) {
-    const nl = source.indexOf('\n');
-    i = nl === -1 ? len : nl + 1;
+  let i = start + 2;
+  while (i < len && source[i] !== "'") {
+    if (source[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    i++;
   }
+  return i < len ? i + 1 : len;
+}
+
+function consumeShellSingleQuote(source, start) {
+  const len = source.length;
+  let i = start + 1;
+  while (i < len && source[i] !== "'") i++;
+  return i < len ? i + 1 : len;
+}
+
+function consumeShellParamExpansion(source, start, hits, { inDoubleQuote = false } = {}) {
+  const len = source.length;
+  let i = start;
+  while (i < len) {
+    const ch = source[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '}') {
+      return i + 1;
+    }
+    if (!inDoubleQuote && ch === '$' && source[i + 1] === "'") {
+      i = consumeShellAnsiCQuote(source, i);
+      continue;
+    }
+    if (!inDoubleQuote && ch === "'") {
+      i = consumeShellSingleQuote(source, i);
+      continue;
+    }
+    if (ch === '"') {
+      i = consumeShellDoubleQuote(source, i, hits);
+      continue;
+    }
+    if (ch === '$' && source[i + 1] === '(') {
+      i = scanShellCommands(source, i + 2, true, hits);
+      continue;
+    }
+    if (ch === '$' && source[i + 1] === '{') {
+      i = consumeShellParamExpansion(source, i + 2, hits, { inDoubleQuote });
+      continue;
+    }
+    i++;
+  }
+  return len;
+}
+
+function consumeShellDoubleQuote(source, start, hits) {
+  const len = source.length;
+  let i = start + 1;
+  while (i < len) {
+    const ch = source[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      return i + 1;
+    }
+    if (ch === '$' && source[i + 1] === '(') {
+      i = scanShellCommands(source, i + 2, true, hits);
+      continue;
+    }
+    if (ch === '$' && source[i + 1] === '{') {
+      i = consumeShellParamExpansion(source, i + 2, hits, { inDoubleQuote: true });
+      continue;
+    }
+    i++;
+  }
+  return len;
+}
+
+function scanShellCommands(source, start, stopOnCloseParen, hits) {
+  const len = source.length;
+  let i = start;
+  let atWordStart = true;
+  let parenDepth = 0;
 
   while (i < len) {
     const ch = source[i];
+
+    if (stopOnCloseParen && ch === ')') {
+      if (parenDepth === 0) return i + 1;
+      parenDepth--;
+      atWordStart = true;
+      i++;
+      continue;
+    }
+
+    if (stopOnCloseParen && ch === '(') {
+      parenDepth++;
+      atWordStart = true;
+      i++;
+      continue;
+    }
 
     if (ch === '\\') {
       atWordStart = false;
@@ -646,38 +738,46 @@ export function findShellComments(source) {
       continue;
     }
 
+    if (ch === '$' && source[i + 1] === "'") {
+      atWordStart = false;
+      i = consumeShellAnsiCQuote(source, i);
+      continue;
+    }
+
     if (ch === "'") {
       atWordStart = false;
-      i++;
-      while (i < len && source[i] !== "'") i++;
-      if (i < len) i++;
+      i = consumeShellSingleQuote(source, i);
       continue;
     }
 
     if (ch === '"') {
       atWordStart = false;
-      i++;
-      while (i < len && source[i] !== '"') {
-        if (source[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        i++;
-      }
-      if (i < len) i++;
+      i = consumeShellDoubleQuote(source, i, hits);
+      continue;
+    }
+
+    if (ch === '$' && source[i + 1] === '(') {
+      atWordStart = false;
+      i = scanShellCommands(source, i + 2, true, hits);
+      continue;
+    }
+
+    if (ch === '$' && source[i + 1] === '{') {
+      atWordStart = false;
+      i = consumeShellParamExpansion(source, i + 2, hits, { inDoubleQuote: false });
       continue;
     }
 
     if (ch === '#' && atWordStart) {
-      const start = i;
+      const commentStart = i;
       const nl = source.indexOf('\n', i + 1);
       const end = nl === -1 ? len : nl;
       hits.push({
-        start,
+        start: commentStart,
         end,
-        line: lineNumberAt(source, start),
-        text: source.slice(start, end),
-        body: source.slice(start + 1, end),
+        line: lineNumberAt(source, commentStart),
+        text: source.slice(commentStart, end),
+        body: source.slice(commentStart + 1, end),
       });
       i = nl === -1 ? len : nl + 1;
       atWordStart = true;
@@ -688,6 +788,19 @@ export function findShellComments(source) {
     i++;
   }
 
+  return len;
+}
+
+export function findShellComments(source) {
+  const hits = [];
+  let start = 0;
+
+  if (source.startsWith('#!')) {
+    const nl = source.indexOf('\n');
+    start = nl === -1 ? source.length : nl + 1;
+  }
+
+  scanShellCommands(source, start, false, hits);
   return hits;
 }
 
