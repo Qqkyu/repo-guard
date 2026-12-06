@@ -9,6 +9,7 @@ import {
   findMarkdownLinks,
   findPythonComments,
   findShellComments,
+  findWorkflowTriggers,
   findYamlComments,
   lineNumberAt,
 } from './scanners.mjs';
@@ -452,6 +453,56 @@ export function checkMarkdownLinks(files, rootDir, config, allFiles = files) {
           message: `Broken relative link "${hit.target}" (resolved to "${resolved}"). Update or remove the link, or ignore the file under markdownLinks.ignore in repo-guard.json.`,
         });
       }
+    }
+  }
+
+  return violations;
+}
+
+const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+
+const CI_RULE = 'CI runs only on push to main and workflow_dispatch';
+
+function ciTriggerProblem(trigger, allowedBranches) {
+  if (trigger.unreadable) {
+    return 'repo-guard cannot read a flow-style "on: {...}" block. Rewrite the triggers in block style.';
+  }
+  const { event } = trigger;
+  if (event.startsWith('pull_request') || event === 'merge_group') {
+    return `${CI_RULE}. Remove the "${event}" trigger and rely on the local check script before merging.`;
+  }
+  if (event !== 'push') return null;
+  if (trigger.branchesIgnore) {
+    return `${CI_RULE}. Replace "branches-ignore" with "branches: [${allowedBranches.join(', ')}]".`;
+  }
+  if (trigger.branches !== null) {
+    const extra = trigger.branches.filter((branch) => !allowedBranches.includes(branch));
+    if (extra.length === 0) return null;
+    return `${CI_RULE}. Remove ${extra.map((b) => `"${b}"`).join(', ')} from push.branches.`;
+  }
+  if (trigger.tagsOnly) return null;
+  return `${CI_RULE}. This push trigger runs on every branch; add "branches: [${allowedBranches.join(', ')}]".`;
+}
+
+export function checkCiTriggers(files, rootDir, config) {
+  if (!config.ciTriggers.enabled) return [];
+  const violations = [];
+  const allowGlobs = compileGlobs(config.ciTriggers.allow);
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (!WORKFLOW_FILE_RE.test(rel) || matchesAny(rel, allowGlobs)) continue;
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+    for (const trigger of findWorkflowTriggers(source)) {
+      const problem = ciTriggerProblem(trigger, config.ciTriggers.branches);
+      if (!problem) continue;
+      violations.push({
+        rule: 'ci-main-only',
+        file: rel,
+        line: trigger.line,
+        message: `${problem} Allowlist deliberate exceptions under ciTriggers.allow in repo-guard.json.`,
+      });
     }
   }
 

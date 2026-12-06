@@ -583,3 +583,90 @@ test('red test: no-round-tests fails on review-round test names and allows featu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('red test: ci-main-only fails on PR, every-branch, and non-main push triggers and allows main, tags, schedules, and dispatch', () => {
+  const dir = makeTempRepo({
+    '.github/workflows/ci.yml': [
+      'name: CI',
+      'on:',
+      '  push:',
+      '    branches:',
+      '      - main',
+      '    paths-ignore:',
+      "      - '**.md'",
+      '  workflow_dispatch:',
+      '    inputs:',
+      '      note:',
+      '        description: |',
+      '          pull_request:',
+      '          push:',
+      '  schedule:',
+      "    - cron: '0 3 * * *'",
+      'jobs:',
+      '  check:',
+      '    runs-on: ubuntu-latest',
+      '',
+    ].join('\n'),
+    '.github/workflows/release.yaml': 'on:\n  push:\n    tags: ["v*"]\n',
+    '.github/workflows/quoted.yml': '"on":\n  push:\n    branches: [\'main\']\n  # pull_request:\n',
+    '.github/workflows/bot.yml': 'on:\n  pull_request_target:\n',
+    '.github/workflows/pr.yml': 'on:\n  pull_request:\n    paths: ["src/**"]\n  push:\n    branches: [main]\n',
+    '.github/workflows/scalar.yml': 'on: push\n',
+    '.github/workflows/flow.yml': 'on: [push, pull_request]\n',
+    '.github/workflows/sequence.yml': 'on:\n- merge_group\n- workflow_dispatch\n',
+    '.github/workflows/feature.yml': 'on:\n  push:\n    branches:\n    - main\n    - "feature/**"\n',
+    '.github/workflows/ignore.yml': 'on:\n  push:\n    branches-ignore: [gh-pages]\n',
+    '.github/workflows/paths.yml': 'on:\n  push:\n    paths: ["src/**"]\n',
+    '.github/workflows/flowmap.yml': 'on: {push: {branches: [main]}}\n',
+    '.github/workflows/legacy/old.yml': 'on: pull_request\n',
+    '.github/workflows/labeler.yml': 'on: pull_request\n',
+    'repo-guard.json': JSON.stringify({
+      ciTriggers: { allow: ['.github/workflows/labeler.yml'] },
+    }),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'ci-main-only:.github/workflows/bot.yml:2',
+        'ci-main-only:.github/workflows/feature.yml:2',
+        'ci-main-only:.github/workflows/flow.yml:1',
+        'ci-main-only:.github/workflows/flow.yml:1',
+        'ci-main-only:.github/workflows/flowmap.yml:1',
+        'ci-main-only:.github/workflows/ignore.yml:2',
+        'ci-main-only:.github/workflows/paths.yml:2',
+        'ci-main-only:.github/workflows/pr.yml:2',
+        'ci-main-only:.github/workflows/scalar.yml:1',
+        'ci-main-only:.github/workflows/sequence.yml:2',
+      ],
+    );
+    const prMessage = result.violations.find((v) => v.file === '.github/workflows/pr.yml').message;
+    assert.match(prMessage, /pull_request/);
+    assert.match(prMessage, /push to main/);
+    const featureMessage = result.violations.find(
+      (v) => v.file === '.github/workflows/feature.yml',
+    ).message;
+    assert.match(featureMessage, /feature\/\*\*/);
+
+    for (const name of ['bot', 'pr', 'scalar', 'flow', 'sequence', 'ignore', 'paths', 'flowmap']) {
+      rmSync(join(dir, `.github/workflows/${name}.yml`));
+    }
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ ciTriggers: { branches: ['main', 'feature/**'], allow: ['**/labeler.yml'] } }),
+    );
+    const customBranches = runIsolated({ rootDir: dir });
+    assert.equal(customBranches.ok, true, JSON.stringify(customBranches.violations, null, 2));
+
+    writeFileSync(join(dir, 'repo-guard.json'), JSON.stringify({ ciTriggers: { enabled: false } }));
+    assert.equal(runIsolated({ rootDir: dir }).ok, true);
+
+    writeFileSync(join(dir, 'repo-guard.json'), JSON.stringify({ ciTriggers: { branches: 'main' } }));
+    assert.throws(() => runIsolated({ rootDir: dir }), /ciTriggers\.branches/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

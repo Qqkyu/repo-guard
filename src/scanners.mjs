@@ -1243,3 +1243,145 @@ export function findMarkdownLinks(source) {
 
   return hits;
 }
+
+function blankYamlComments(source) {
+  let out = source;
+  for (const hit of findYamlComments(source).reverse()) {
+    out = out.slice(0, hit.start) + ' '.repeat(hit.end - hit.start) + out.slice(hit.end);
+  }
+  return out;
+}
+
+function toYamlLines(source) {
+  const lines = [];
+  blankYamlComments(source)
+    .split('\n')
+    .forEach((raw, index) => {
+      const text = raw.replace(/\r$/, '').trimEnd();
+      const content = text.trimStart();
+      if (!content) return;
+      lines.push({ indent: text.length - content.length, content, line: index + 1 });
+    });
+  return lines;
+}
+
+function yamlChildren(lines, start, parentIndent) {
+  const out = [];
+  let sequenceAtParent = null;
+  for (let i = start; i < lines.length; i++) {
+    const current = lines[i];
+    if (current.indent > parentIndent) {
+      out.push(current);
+      continue;
+    }
+    if (current.indent === parentIndent && /^-(?:\s|$)/.test(current.content)) {
+      if (sequenceAtParent === null) sequenceAtParent = out.length === 0;
+      if (sequenceAtParent) {
+        out.push(current);
+        continue;
+      }
+    }
+    break;
+  }
+  return out;
+}
+
+function yamlScalar(value) {
+  const trimmed = value.trim();
+  const quoted = /^(["'])(.*)\1$/.exec(trimmed);
+  return quoted ? quoted[2] : trimmed;
+}
+
+const YAML_KEY_RE = /^(["']?)([^"':\s][^"':]*?)\1\s*:(?:\s+(.*)|$)/;
+
+function yamlEntries(children) {
+  if (children.length === 0) return [];
+  const level = children[0].indent;
+  const entries = [];
+  children.forEach((child, index) => {
+    if (child.indent !== level) return;
+    const match = YAML_KEY_RE.exec(child.content);
+    if (!match) return;
+    entries.push({ key: match[2], line: child.line, rest: match[3] ?? '', index });
+  });
+  return entries;
+}
+
+function yamlValue(rest, children) {
+  const inline = rest.trim();
+  if (inline.startsWith('{')) return { kind: 'unreadable' };
+  if (inline.startsWith('[')) {
+    const items = inline
+      .replace(/^\[|\]$/g, '')
+      .split(',')
+      .map(yamlScalar)
+      .filter(Boolean);
+    return { kind: 'list', items: items.map((value) => ({ value })) };
+  }
+  if (inline && !/^(?:null|~)$/.test(inline)) return { kind: 'scalar', value: yamlScalar(inline) };
+  if (children.length === 0) return { kind: 'null' };
+  if (/^-(?:\s|$)/.test(children[0].content)) {
+    const level = children[0].indent;
+    const items = children
+      .filter((child) => child.indent === level && /^-(?:\s|$)/.test(child.content))
+      .map((child) => ({ value: yamlScalar(child.content.slice(1)), line: child.line }));
+    return { kind: 'list', items };
+  }
+  return { kind: 'map', children };
+}
+
+function entryValue(entry, children) {
+  return yamlValue(entry.rest, yamlChildren(children, entry.index + 1, children[entry.index].indent));
+}
+
+function listValues(value) {
+  if (value.kind === 'scalar') return [value.value];
+  if (value.kind === 'list') return value.items.map((item) => item.value);
+  return [];
+}
+
+function pushFilters(value) {
+  if (value.kind === 'unreadable') return { unreadable: true };
+  if (value.kind !== 'map') return { branches: null, branchesIgnore: false, tagsOnly: false };
+  const filters = { branches: null, branchesIgnore: false, tagsOnly: false };
+  for (const entry of yamlEntries(value.children)) {
+    if (entry.key === 'branches') filters.branches = listValues(entryValue(entry, value.children));
+    if (entry.key === 'branches-ignore') filters.branchesIgnore = true;
+    if (entry.key === 'tags' || entry.key === 'tags-ignore') filters.tagsOnly = true;
+  }
+  if (filters.branches !== null || filters.branchesIgnore) filters.tagsOnly = false;
+  return filters;
+}
+
+export function findWorkflowTriggers(source) {
+  const lines = toYamlLines(source);
+  const onIndex = lines.findIndex(
+    (current) => current.indent === 0 && /^(["']?)on\1\s*:/.test(current.content),
+  );
+  if (onIndex === -1) return [];
+  const onLine = lines[onIndex];
+  const rest = onLine.content.replace(/^(["']?)on\1\s*:/, '');
+  const children = yamlChildren(lines, onIndex + 1, 0);
+  const value = yamlValue(rest, children);
+
+  if (value.kind === 'unreadable') return [{ event: null, line: onLine.line, unreadable: true }];
+  if (value.kind === 'scalar' || value.kind === 'list') {
+    const items = value.kind === 'scalar' ? [{ value: value.value }] : value.items;
+    return items.map((item) => ({
+      event: item.value,
+      line: item.line ?? onLine.line,
+      branches: null,
+      branchesIgnore: false,
+      tagsOnly: false,
+    }));
+  }
+  if (value.kind !== 'map') return [];
+
+  return yamlEntries(value.children).map((entry) => ({
+    event: entry.key,
+    line: entry.line,
+    ...(entry.key === 'push'
+      ? pushFilters(entryValue(entry, value.children))
+      : { branches: null, branchesIgnore: false, tagsOnly: false }),
+  }));
+}
