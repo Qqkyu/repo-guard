@@ -125,6 +125,32 @@ test('findShellComments ignores shebangs, strings, parameter lengths, and mid-wo
   );
 });
 
+test('findShellComments tracks nested quotes in command substitution, param expansion, and ANSI-C quotes', () => {
+  assert.deepEqual(findShellComments('msg="$(echo "color #fff")"\n'), []);
+
+  const sh = [
+    '#!/usr/bin/env bash',
+    'regions="$(echo "$answer" | sed -n \'s/.*"regions":\\[\\([^]]*\\)\\].*/\\1/p\' | tr -d \'"\' | tr \',\' \' \')"',
+    'msg="$(echo "color #fff")"',
+    'nested="$(echo "$(echo "deep # not a comment")")"',
+    'arith="$(( (1 + 2) * 3 ))"',
+    'fallback="${VAR:-"a # b"}"',
+    'apostrophe="${VAR:-don\'t}"',
+    "ansi=$'it\\'s # fine'",
+    'multi="$(',
+    '  # comment inside command substitution',
+    '  echo ok',
+    ')"',
+    '# trailing comment after command substitution',
+  ].join('\n');
+
+  const hits = findShellComments(sh);
+  assert.deepEqual(
+    hits.map((h) => h.line),
+    [10, 13],
+  );
+});
+
 test('detectShebangExt maps shell, python, and js shebangs and ignores others', () => {
   assert.equal(detectShebangExt('#!/usr/bin/env bash\necho hi\n'), '.sh');
   assert.equal(detectShebangExt('#!/bin/sh -eu\n'), '.sh');
