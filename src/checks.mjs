@@ -508,3 +508,144 @@ export function checkCiTriggers(files, rootDir, config) {
 
   return violations;
 }
+
+const KNIP_JSON_RE = /(?:^|\/)\.?knip\.json$/;
+const PACKAGE_JSON_RE = /(?:^|\/)package\.json$/;
+const BLANKET_EXT_RE = /^(?:\*|[A-Za-z0-9]+|\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\})$/;
+
+function normalizeKnipEntryPattern(raw) {
+  return raw.trim().replace(/!$/, '').replace(/^\.\//, '');
+}
+
+function isBlanketKnipEntry(raw, dirSet) {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('!')) return false;
+  const normalized = normalizeKnipEntryPattern(trimmed).replace(/\/+$/, '');
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length < 2) return false;
+  const leaf = segments[segments.length - 1];
+  const isBlanketLeaf =
+    leaf === '*' ||
+    leaf === '**' ||
+    (leaf.startsWith('*.') && BLANKET_EXT_RE.test(leaf.slice(2)));
+  if (!isBlanketLeaf) return false;
+  const parents = segments.slice(0, -1);
+  if (parents[parents.length - 1] === '__tests__') return false;
+  return parents.some((seg) => dirSet.has(seg.toLowerCase()));
+}
+
+function collectKnipEntryValues(knipObj) {
+  const entries = [];
+  const pushEntryField = (value) => {
+    if (typeof value === 'string') {
+      entries.push(value);
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string') entries.push(item);
+      }
+    }
+  };
+  pushEntryField(knipObj.entry);
+  if (knipObj.workspaces && typeof knipObj.workspaces === 'object' && !Array.isArray(knipObj.workspaces)) {
+    for (const ws of Object.values(knipObj.workspaces)) {
+      if (ws && typeof ws === 'object' && !Array.isArray(ws)) {
+        pushEntryField(ws.entry);
+      }
+    }
+  }
+  return entries;
+}
+
+function findJsonValueStringLines(source) {
+  const map = new Map();
+  const len = source.length;
+  let i = 0;
+  while (i < len) {
+    if (source[i] !== '"') {
+      i++;
+      continue;
+    }
+    const start = i;
+    i++;
+    while (i < len && source[i] !== '"') {
+      if (source[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      i++;
+    }
+    if (i >= len) break;
+    const end = i + 1;
+    i = end;
+    let look = end;
+    while (look < len && (source[look] === ' ' || source[look] === '\t' || source[look] === '\r' || source[look] === '\n')) {
+      look++;
+    }
+    if (source[look] === ':') continue;
+    let decoded;
+    try {
+      decoded = JSON.parse(source.slice(start, end));
+    } catch {
+      continue;
+    }
+    let list = map.get(decoded);
+    if (!list) {
+      list = [];
+      map.set(decoded, list);
+    }
+    list.push(lineNumberAt(source, start));
+  }
+  return map;
+}
+
+export function checkKnipEntries(files, rootDir, config) {
+  if (!config.knipEntries.enabled) return [];
+  const violations = [];
+  const dirSet = new Set(config.knipEntries.dirs.map((d) => d.trim().toLowerCase()).filter(Boolean));
+  if (dirSet.size === 0) return [];
+  const allowed = new Set(config.knipEntries.allow.map(normalizeKnipEntryPattern));
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    const isKnipJson = KNIP_JSON_RE.test(rel);
+    const isPkgJson = !isKnipJson && PACKAGE_JSON_RE.test(rel);
+    if (!isKnipJson && !isPkgJson) continue;
+
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+
+    let parsed;
+    try {
+      parsed = JSON.parse(source);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+
+    const knipObj = isPkgJson ? parsed.knip : parsed;
+    if (!knipObj || typeof knipObj !== 'object' || Array.isArray(knipObj)) continue;
+
+    const entries = collectKnipEntryValues(knipObj);
+    if (entries.length === 0) continue;
+
+    const linesByValue = findJsonValueStringLines(source);
+    const usedCounts = new Map();
+
+    for (const rawPattern of entries) {
+      const normalized = normalizeKnipEntryPattern(rawPattern);
+      const count = usedCounts.get(rawPattern) ?? 0;
+      usedCounts.set(rawPattern, count + 1);
+      if (allowed.has(normalized) || !isBlanketKnipEntry(rawPattern, dirSet)) continue;
+      const lines = linesByValue.get(rawPattern);
+      const line = lines ? (lines[count] ?? lines[lines.length - 1]) : 1;
+      violations.push({
+        rule: 'no-blanket-knip-entries',
+        file: rel,
+        line,
+        message: `Avoid blanket wildcard "${rawPattern}" in Knip entry config; it hides dead files and unused helper exports. List actual entrypoints explicitly (or allowlist deliberate exceptions under knipEntries.allow in repo-guard.json).`,
+      });
+    }
+  }
+
+  return violations;
+}

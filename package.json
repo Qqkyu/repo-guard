@@ -1,7 +1,7 @@
 {
   "name": "@qqkyu/repo-guard",
-  "version": "0.10.0",
-  "description": "Zero-dependency repository hygiene checks for code comments, dated files, personal leaks, thin AGENTS.md, large files, round tests, broken local Markdown links, and CI workflows that run on PRs or branches other than main.",
+  "version": "0.11.0",
+  "description": "Zero-dependency repository hygiene checks for code comments, dated files, personal leaks, thin AGENTS.md, large files, round tests, broken local Markdown links, CI workflows that run on PRs or branches other than main, and blanket Knip entry wildcards.",
   "license": "MIT",
   "type": "module",
   "engines": {

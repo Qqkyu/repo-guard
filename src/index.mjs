@@ -6,6 +6,7 @@ import {
   checkCiTriggers,
   checkComments,
   checkDatedFiles,
+  checkKnipEntries,
   checkLargeFiles,
   checkMarkdownLinks,
   checkPersonalLeaks,
@@ -76,6 +77,7 @@ export function runChecks({ rootDir = process.cwd(), configPath, userConfigPath,
     ...checkRoundTests(files, config),
     ...checkMarkdownLinks(files, resolvedRoot, config, allFiles),
     ...checkCiTriggers(files, resolvedRoot, config),
+    ...checkKnipEntries(files, resolvedRoot, config),
   ];
 
   return {
