@@ -86,6 +86,11 @@ export const DEFAULT_CONFIG = {
     allow: [],
     branches: ['main'],
   },
+  knipEntries: {
+    enabled: true,
+    dirs: ['scripts', 'server', 'plugins'],
+    allow: [],
+  },
 };
 
 const ALLOWED_TOP_KEYS = new Set([
@@ -98,6 +103,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'roundTests',
   'markdownLinks',
   'ciTriggers',
+  'knipEntries',
 ]);
 
 function readJsonFile(filePath) {
@@ -242,6 +248,15 @@ function validateConfigShape(raw, sourceLabel) {
     if (raw.ciTriggers.branches.length === 0) {
       throw new Error('Config field "ciTriggers.branches" must list at least one branch.');
     }
+  }
+  if (raw.knipEntries?.enabled !== undefined && typeof raw.knipEntries.enabled !== 'boolean') {
+    throw new Error('Config field "knipEntries.enabled" must be a boolean.');
+  }
+  if (raw.knipEntries?.dirs !== undefined) {
+    assertStringArray(raw.knipEntries.dirs, 'knipEntries.dirs');
+  }
+  if (raw.knipEntries?.allow !== undefined) {
+    assertStringArray(raw.knipEntries.allow, 'knipEntries.allow');
   }
 }
 
@@ -481,6 +496,22 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
           userRaw.ciTriggers?.branches ??
           DEFAULT_CONFIG.ciTriggers.branches),
       ],
+    },
+    knipEntries: {
+      enabled:
+        repoRaw.knipEntries?.enabled ??
+        userRaw.knipEntries?.enabled ??
+        DEFAULT_CONFIG.knipEntries.enabled,
+      dirs: [
+        ...(repoRaw.knipEntries?.dirs ??
+          userRaw.knipEntries?.dirs ??
+          DEFAULT_CONFIG.knipEntries.dirs),
+      ],
+      allow: mergeLists(
+        DEFAULT_CONFIG.knipEntries.allow,
+        userRaw.knipEntries?.allow,
+        repoRaw.knipEntries?.allow,
+      ),
     },
   };
 }

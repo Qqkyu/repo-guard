@@ -670,3 +670,107 @@ test('red test: ci-main-only fails on PR, every-branch, and non-main push trigge
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('red test: no-blanket-knip-entries catches blanket script/server/plugin wildcards and allows explicit, test, and framework globs', () => {
+  const dir = makeTempRepo({
+    'knip.json': JSON.stringify(
+      {
+        entry: [
+          'src/app/**/*.tsx',
+          'scripts/*.{js,mjs}',
+          'scripts/*.test.{ts,tsx,mjs,mts}',
+          'scripts/fetch-content.mjs',
+          'scripts/check-*.mjs',
+          'plugins/*.js!',
+          '!scripts/ignored.mjs',
+        ],
+        workspaces: {
+          'apps/app': {
+            entry: ['scripts/*.ts', 'server/*.mjs', 'src/app/**/*.{ts,tsx}'],
+          },
+          'packages/cli': {
+            entry: '.agents/skills/*/scripts/*.mjs',
+          },
+        },
+      },
+      null,
+      2,
+    ),
+    'package.json': JSON.stringify(
+      {
+        name: 'fixture',
+        knip: {
+          entry: ['scripts/**'],
+        },
+      },
+      null,
+      2,
+    ),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'no-blanket-knip-entries:knip.json:14',
+        'no-blanket-knip-entries:knip.json:15',
+        'no-blanket-knip-entries:knip.json:20',
+        'no-blanket-knip-entries:knip.json:4',
+        'no-blanket-knip-entries:knip.json:8',
+        'no-blanket-knip-entries:package.json:5',
+      ],
+    );
+
+    const scriptViolation = result.violations.find(
+      (v) => v.file === 'knip.json' && v.line === 4,
+    );
+    assert.match(scriptViolation.message, /scripts\/\*\.{js,mjs}/);
+    assert.match(scriptViolation.message, /knipEntries\.allow/);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        knipEntries: {
+          allow: [
+            'scripts/*.{js,mjs}',
+            'plugins/*.js',
+            'scripts/*.ts',
+            'server/*.mjs',
+            '.agents/skills/*/scripts/*.mjs',
+            'scripts/**',
+          ],
+        },
+      }),
+    );
+    const allowed = runIsolated({ rootDir: dir });
+    assert.equal(allowed.ok, true, JSON.stringify(allowed.violations, null, 2));
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        knipEntries: {
+          dirs: ['scripts'],
+          allow: ['scripts/*.{js,mjs}', 'scripts/*.ts', '.agents/skills/*/scripts/*.mjs', 'scripts/**'],
+        },
+      }),
+    );
+    const customDirs = runIsolated({ rootDir: dir });
+    assert.equal(customDirs.ok, true, JSON.stringify(customDirs.violations, null, 2));
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ knipEntries: { enabled: false } }),
+    );
+    assert.equal(runIsolated({ rootDir: dir }).ok, true);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ knipEntries: { dirs: 'scripts' } }),
+    );
+    assert.throws(() => runIsolated({ rootDir: dir }), /knipEntries\.dirs/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

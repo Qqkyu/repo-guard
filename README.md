@@ -12,13 +12,14 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 6. `no-round-tests`: rejects review-round test filenames (`round2.test.ts`, `round-4.spec.mjs`, etc.) outside `roundTests.allow` so regressions live in feature-named suites.
 7. `no-broken-links`: rejects broken relative local links in `.md` files (inline links, images, and reference link definitions) against tracked and non-ignored repository files and directories, ignoring fenced code blocks, inline code spans, HTML comments, external URLs, same-page anchors, and root-relative `/...` routes.
 8. `ci-main-only`: rejects GitHub Actions workflows in `.github/workflows/` that run on `pull_request`, `pull_request_target`, `pull_request_review*`, or `merge_group`, or on `push` to branches outside `ciTriggers.branches` (default `main`), including a `push` with no branch filter or with `branches-ignore`. Tag-only pushes, `workflow_dispatch`, `schedule`, and other events pass. Allowlist deliberate exceptions under `ciTriggers.allow`.
+9. `no-blanket-knip-entries`: rejects blanket entry wildcards (such as `scripts/*`, `scripts/**`, `scripts/*.mjs`, `server/*.mjs`, `plugins/*.js`) in `knip.json`, `.knip.json`, and `package.json#knip` under `knipEntries.dirs` (default `["scripts", "server", "plugins"]`), since catch-all entry globs hide dead scripts and unused helper exports from Knip. Explicit paths, test/spec/declaration globs (`*.test.*`, `*.spec.*`, `*.d.*`), prefix-scoped globs (`scripts/check-*.mjs`), negations, and framework routing globs pass. Allowlist deliberate exceptions under `knipEntries.allow`.
 
 ## Install
 
 Add as a `devDependency` pinned to a release tag:
 
 ```bash
-npm install --save-dev github:Qqkyu/repo-guard#v0.10.0
+npm install --save-dev github:Qqkyu/repo-guard#v0.11.0
 ```
 
 Run it from your check script:
@@ -82,6 +83,11 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
     "enabled": true,
     "allow": [],
     "branches": ["main"]
+  },
+  "knipEntries": {
+    "enabled": true,
+    "dirs": ["scripts", "server", "plugins"],
+    "allow": []
   }
 }
 ```
