@@ -20,7 +20,7 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 Add as a `devDependency` pinned to a release tag:
 
 ```bash
-npm install --save-dev github:Qqkyu/repo-guard#v0.11.0
+npm install --save-dev github:Qqkyu/repo-guard#v0.12.0
 ```
 
 Run it from your check script:
