@@ -88,7 +88,7 @@ export const DEFAULT_CONFIG = {
   },
   knipEntries: {
     enabled: true,
-    dirs: ['scripts', 'server', 'plugins'],
+    dirs: ['scripts', 'server', 'plugins', 'e2e'],
     allow: [],
   },
   envExample: {

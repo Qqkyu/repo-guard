@@ -671,7 +671,7 @@ test('red test: ci-main-only fails on PR, every-branch, and non-main push trigge
   }
 });
 
-test('red test: no-blanket-knip-entries catches blanket script/server/plugin wildcards and allows explicit, test, and framework globs', () => {
+test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e wildcards and allows explicit, test, and framework globs', () => {
   const dir = makeTempRepo({
     'knip.json': JSON.stringify(
       {
@@ -683,6 +683,9 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin wil
           'scripts/check-*.mjs',
           'plugins/*.js!',
           '!scripts/ignored.mjs',
+          'e2e/*.{ts,mjs}',
+          'e2e/*.e2e.ts',
+          'e2e/*.config.ts',
         ],
         workspaces: {
           'apps/app': {
@@ -714,9 +717,10 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin wil
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
       [
-        'no-blanket-knip-entries:knip.json:14',
-        'no-blanket-knip-entries:knip.json:15',
-        'no-blanket-knip-entries:knip.json:20',
+        'no-blanket-knip-entries:knip.json:10',
+        'no-blanket-knip-entries:knip.json:17',
+        'no-blanket-knip-entries:knip.json:18',
+        'no-blanket-knip-entries:knip.json:23',
         'no-blanket-knip-entries:knip.json:4',
         'no-blanket-knip-entries:knip.json:8',
         'no-blanket-knip-entries:package.json:5',
@@ -736,6 +740,7 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin wil
           allow: [
             'scripts/*.{js,mjs}',
             'plugins/*.js',
+            'e2e/*.{ts,mjs}',
             'scripts/*.ts',
             'server/*.mjs',
             '.agents/skills/*/scripts/*.mjs',
