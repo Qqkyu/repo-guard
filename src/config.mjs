@@ -91,6 +91,12 @@ export const DEFAULT_CONFIG = {
     dirs: ['scripts', 'server', 'plugins'],
     allow: [],
   },
+  envExample: {
+    enabled: true,
+    files: ['**/.env.example', '**/.env.*.example', '**/*.env.example'],
+    allow: [],
+    ignore: [],
+  },
 };
 
 const ALLOWED_TOP_KEYS = new Set([
@@ -104,6 +110,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'markdownLinks',
   'ciTriggers',
   'knipEntries',
+  'envExample',
 ]);
 
 function readJsonFile(filePath) {
@@ -257,6 +264,18 @@ function validateConfigShape(raw, sourceLabel) {
   }
   if (raw.knipEntries?.allow !== undefined) {
     assertStringArray(raw.knipEntries.allow, 'knipEntries.allow');
+  }
+  if (raw.envExample?.enabled !== undefined && typeof raw.envExample.enabled !== 'boolean') {
+    throw new Error('Config field "envExample.enabled" must be a boolean.');
+  }
+  if (raw.envExample?.files !== undefined) {
+    assertStringArray(raw.envExample.files, 'envExample.files');
+  }
+  if (raw.envExample?.allow !== undefined) {
+    assertStringArray(raw.envExample.allow, 'envExample.allow');
+  }
+  if (raw.envExample?.ignore !== undefined) {
+    assertStringArray(raw.envExample.ignore, 'envExample.ignore');
   }
 }
 
@@ -511,6 +530,27 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
         DEFAULT_CONFIG.knipEntries.allow,
         userRaw.knipEntries?.allow,
         repoRaw.knipEntries?.allow,
+      ),
+    },
+    envExample: {
+      enabled:
+        repoRaw.envExample?.enabled ??
+        userRaw.envExample?.enabled ??
+        DEFAULT_CONFIG.envExample.enabled,
+      files: [
+        ...(repoRaw.envExample?.files ??
+          userRaw.envExample?.files ??
+          DEFAULT_CONFIG.envExample.files),
+      ],
+      allow: mergeLists(
+        DEFAULT_CONFIG.envExample.allow,
+        userRaw.envExample?.allow,
+        repoRaw.envExample?.allow,
+      ),
+      ignore: mergeLists(
+        DEFAULT_CONFIG.envExample.ignore,
+        userRaw.envExample?.ignore,
+        repoRaw.envExample?.ignore,
       ),
     },
   };
