@@ -774,3 +774,100 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin wil
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('red test: no-unused-env-example catches unread keys across env example files and respects allow, ignore, and whole-word boundaries', () => {
+  const dir = makeTempRepo({
+    '.env.example': [
+      '# OPTIONAL_DEAD=1',
+      'DATABASE_URL=postgres://localhost/app',
+      'export CI_TOKEN=',
+      'DB_PATH=/tmp/data.db',
+      'OLD_FLAG=true',
+      'ONLY_IN_DOCS=1',
+      'ONLY_IN_RENDER=1',
+      'ONLY_IN_SKILL=1',
+      'SENTRY_ORG=acme',
+      '',
+    ].join('\n'),
+    'apps/app/.env.native-release.example': 'RELEASE_KEY=\nDEAD_RELEASE_KEY=\n',
+    'docs/browser-release.env.example': 'DOCKER_PORT=3000\n',
+    'fixtures/.env.example': 'FIXTURE_ONLY_KEY=1\n',
+    'src/db.ts': 'export const db = process.env.DATABASE_URL;\nexport const p = process.env.CAR_INDEX_DB_PATH;\n',
+    'Dockerfile': 'ENV DOCKER_PORT=3000\n',
+    '.github/workflows/ci.yml': 'on:\n  push:\n    branches: [main]\njobs:\n  build:\n    env:\n      TOKEN: ${{ secrets.CI_TOKEN }}\n',
+    'scripts/release.sh': '#!/usr/bin/env bash\necho "$RELEASE_KEY"\n',
+    'README.md': 'Set `ONLY_IN_DOCS` when needed.\n',
+    'render.yaml': 'services:\n  - envVars:\n      - key: ONLY_IN_RENDER\n',
+    '.agents/skills/verify/scripts/verify.mjs': 'export const x = process.env.ONLY_IN_SKILL;\n',
+    'repo-guard.json': JSON.stringify({
+      envExample: {
+        allow: ['SENTRY_ORG'],
+        ignore: ['fixtures/**'],
+      },
+    }),
+  });
+
+  try {
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'no-unused-env-example:.env.example:4',
+        'no-unused-env-example:.env.example:5',
+        'no-unused-env-example:.env.example:6',
+        'no-unused-env-example:.env.example:7',
+        'no-unused-env-example:.env.example:8',
+        'no-unused-env-example:apps/app/.env.native-release.example:2',
+      ],
+    );
+    const dbPathViolation = result.violations.find(
+      (v) => v.file === '.env.example' && v.line === 4,
+    );
+    assert.match(dbPathViolation.message, /DB_PATH/);
+    assert.match(dbPathViolation.message, /envExample\.allow/);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        envExample: {
+          allow: [
+            'SENTRY_ORG',
+            'DB_PATH',
+            'OLD_FLAG',
+            'ONLY_IN_DOCS',
+            'ONLY_IN_RENDER',
+            'ONLY_IN_SKILL',
+            'DEAD_RELEASE_KEY',
+          ],
+          ignore: ['fixtures/**'],
+        },
+      }),
+    );
+    const allowed = runIsolated({ rootDir: dir });
+    assert.equal(allowed.ok, true, JSON.stringify(allowed.violations, null, 2));
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        envExample: { files: ['docs/*.env.example'] },
+      }),
+    );
+    const scoped = runIsolated({ rootDir: dir });
+    assert.equal(scoped.ok, true, JSON.stringify(scoped.violations, null, 2));
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ envExample: { enabled: false } }),
+    );
+    assert.equal(runIsolated({ rootDir: dir }).ok, true);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ envExample: { allow: 'SENTRY_ORG' } }),
+    );
+    assert.throws(() => runIsolated({ rootDir: dir }), /envExample\.allow/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

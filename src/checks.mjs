@@ -649,3 +649,75 @@ export function checkKnipEntries(files, rootDir, config) {
 
   return violations;
 }
+
+const ENV_KEY_LINE_RE = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/;
+const ENV_FILE_RE = /(?:^|\/)(?:\.env(?:\.[^/]+)?|[^/]+\.env(?:\.[^/]+)?)$/i;
+const ENV_NON_READER_RE = /(?:^|\/)(?:render\.ya?ml|repo-guard\.json)$|^\.agents\//i;
+const ENV_DOC_EXTS = new Set(['.md', '.mdx']);
+
+export function checkEnvExample(files, rootDir, config) {
+  if (!config.envExample.enabled) return [];
+  const fileGlobs = compileGlobs(config.envExample.files);
+  const ignoreGlobs = compileGlobs(config.envExample.ignore);
+  const allowSet = new Set(
+    (config.envExample.allow ?? []).map((key) => key.trim()).filter(Boolean),
+  );
+
+  const declarations = [];
+  const pending = new Map();
+
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (!matchesAny(rel, fileGlobs) || matchesAny(rel, ignoreGlobs)) continue;
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+
+    const seenInFile = new Set();
+    const lines = source.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const match = ENV_KEY_LINE_RE.exec(lines[i]);
+      if (!match) continue;
+      const key = match[1];
+      if (allowSet.has(key) || seenInFile.has(key)) continue;
+      seenInFile.add(key);
+      declarations.push({ file: rel, line: i + 1, key });
+      if (!pending.has(key)) {
+        pending.set(key, new RegExp(`(?<![A-Za-z0-9_])${key}(?![A-Za-z0-9_])`));
+      }
+    }
+  }
+
+  if (pending.size === 0) return [];
+
+  for (const file of files) {
+    if (pending.size === 0) break;
+    const rel = normalizePath(file);
+    if (matchesAny(rel, fileGlobs) || ENV_FILE_RE.test(rel) || ENV_NON_READER_RE.test(rel)) {
+      continue;
+    }
+    const ext = extname(rel).toLowerCase();
+    if (BINARY_EXTS.has(ext) || ENV_DOC_EXTS.has(ext)) continue;
+
+    const source = readTextFileSafe(resolve(rootDir, rel));
+    if (source === null) continue;
+
+    for (const [key, regex] of pending) {
+      if (regex.test(source)) {
+        pending.delete(key);
+      }
+    }
+  }
+
+  const violations = [];
+  for (const decl of declarations) {
+    if (!pending.has(decl.key)) continue;
+    violations.push({
+      rule: 'no-unused-env-example',
+      file: decl.file,
+      line: decl.line,
+      message: `Environment variable "${decl.key}" in ${decl.file} is not referenced in repository code, scripts, or config. Remove it or allowlist implicitly read SDK keys under envExample.allow in repo-guard.json.`,
+    });
+  }
+
+  return violations;
+}
