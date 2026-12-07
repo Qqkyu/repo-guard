@@ -12,7 +12,7 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 6. `no-round-tests`: rejects review-round test filenames (`round2.test.ts`, `round-4.spec.mjs`, etc.) outside `roundTests.allow` so regressions live in feature-named suites.
 7. `no-broken-links`: rejects broken relative local links in `.md` files (inline links, images, and reference link definitions) against tracked and non-ignored repository files and directories, ignoring fenced code blocks, inline code spans, HTML comments, external URLs, same-page anchors, and root-relative `/...` routes.
 8. `ci-main-only`: rejects GitHub Actions workflows in `.github/workflows/` that run on `pull_request`, `pull_request_target`, `pull_request_review*`, or `merge_group`, or on `push` to branches outside `ciTriggers.branches` (default `main`), including a `push` with no branch filter or with `branches-ignore`. Tag-only pushes, `workflow_dispatch`, `schedule`, and other events pass. Allowlist deliberate exceptions under `ciTriggers.allow`.
-9. `no-blanket-knip-entries`: rejects blanket entry wildcards (such as `scripts/*`, `scripts/**`, `scripts/*.mjs`, `server/*.mjs`, `plugins/*.js`, `e2e/*.{ts,mjs}`) in `knip.json`, `.knip.json`, and `package.json#knip` under `knipEntries.dirs` (default `["scripts", "server", "plugins", "e2e"]`), since catch-all entry globs hide dead scripts and unused helper exports from Knip. Explicit paths, test/spec/declaration globs (`*.test.*`, `*.spec.*`, `*.d.*`), suffix-scoped globs (`e2e/*.e2e.ts`, `e2e/*.config.ts`), prefix-scoped globs (`scripts/check-*.mjs`, unless `knipEntries.allowPrefixGlobs` is set to `false`), negations, and framework routing globs pass. Allowlist deliberate exceptions under `knipEntries.allow`.
+9. `no-blanket-knip-entries`: rejects blanket and prefix-scoped entry wildcards (such as `scripts/*`, `scripts/**`, `scripts/*.mjs`, `scripts/check-*.mjs`, `server/*.mjs`, `plugins/*.js`, `e2e/*.{ts,mjs}`) in `knip.json`, `.knip.json`, and `package.json#knip` under `knipEntries.dirs` (default `["scripts", "server", "plugins", "e2e"]`), since catch-all entry globs hide dead scripts and unused helper exports from Knip. Explicit paths, test/spec/declaration globs (`*.test.*`, `*.spec.*`, `*.d.*`), suffix-scoped globs (`e2e/*.e2e.ts`, `e2e/*.config.ts`), negations, and framework routing globs pass. Allowlist deliberate exceptions under `knipEntries.allow`.
 10. `no-unused-env-example`: rejects active `KEY=...` entries in `.env.example` files (`**/.env.example`, `**/.env.*.example`, `**/*.env.example` by default) that are not referenced on whole-identifier boundaries in repository code, scripts, workflows, or config (excluding docs, `.env*` files, `.agents/**`, and `render.yaml`). Commented-out keys are ignored. Allowlist SDK-read keys (such as `SENTRY_ORG`) under `envExample.allow` or skip files under `envExample.ignore`.
 
 ## Install
@@ -88,8 +88,7 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
   "knipEntries": {
     "enabled": true,
     "dirs": ["scripts", "server", "plugins", "e2e"],
-    "allow": [],
-    "allowPrefixGlobs": true
+    "allow": []
   },
   "envExample": {
     "enabled": true,

@@ -734,6 +734,7 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e
         'no-blanket-knip-entries:knip.json:18',
         'no-blanket-knip-entries:knip.json:23',
         'no-blanket-knip-entries:knip.json:4',
+        'no-blanket-knip-entries:knip.json:7',
         'no-blanket-knip-entries:knip.json:8',
         'no-blanket-knip-entries:package.json:5',
       ],
@@ -751,6 +752,7 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e
         knipEntries: {
           allow: [
             'scripts/*.{js,mjs}',
+            'scripts/check-*.mjs',
             'plugins/*.js',
             'e2e/*.{ts,mjs}',
             'scripts/*.ts',
@@ -769,7 +771,13 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e
       JSON.stringify({
         knipEntries: {
           dirs: ['scripts'],
-          allow: ['scripts/*.{js,mjs}', 'scripts/*.ts', '.agents/skills/*/scripts/*.mjs', 'scripts/**'],
+          allow: [
+            'scripts/*.{js,mjs}',
+            'scripts/check-*.mjs',
+            'scripts/*.ts',
+            '.agents/skills/*/scripts/*.mjs',
+            'scripts/**',
+          ],
         },
       }),
     );
@@ -787,18 +795,12 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e
       JSON.stringify({ knipEntries: { dirs: 'scripts' } }),
     );
     assert.throws(() => runIsolated({ rootDir: dir }), /knipEntries\.dirs/);
-
-    writeFileSync(
-      join(dir, 'repo-guard.json'),
-      JSON.stringify({ knipEntries: { allowPrefixGlobs: 'no' } }),
-    );
-    assert.throws(() => runIsolated({ rootDir: dir }), /knipEntries\.allowPrefixGlobs/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('red test: knipEntries.allowPrefixGlobs=false rejects prefix-scoped script wildcards while allowing tests and explicit paths', () => {
+test('red test: no-blanket-knip-entries rejects prefix-scoped script wildcards by default while allowing tests and explicit paths', () => {
   const dir = makeTempRepo({
     'knip.json': JSON.stringify(
       {
@@ -817,16 +819,6 @@ test('red test: knipEntries.allowPrefixGlobs=false rejects prefix-scoped script 
   });
 
   try {
-    assert.equal(runIsolated({ rootDir: dir }).ok, true);
-
-    writeFileSync(
-      join(dir, 'repo-guard.json'),
-      JSON.stringify({
-        knipEntries: {
-          allowPrefixGlobs: false,
-        },
-      }),
-    );
     const strictRes = runIsolated({ rootDir: dir });
     assert.equal(strictRes.ok, false);
     assert.deepEqual(
@@ -842,7 +834,6 @@ test('red test: knipEntries.allowPrefixGlobs=false rejects prefix-scoped script 
       join(dir, 'repo-guard.json'),
       JSON.stringify({
         knipEntries: {
-          allowPrefixGlobs: false,
           allow: ['scripts/check-*.mjs', 'scripts/visual-*.{js,mjs}', 'scripts/check-*'],
         },
       }),
