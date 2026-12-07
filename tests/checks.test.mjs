@@ -269,6 +269,12 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, fo
     'pitches/research/idea.md': '# pitch research\n',
     'docs/audits/launch.md': '# audit\n',
     'docs/plans/v2.md': '# plan\n',
+    'docs/agents/domain.md': '# agent runbook\n',
+    'docs/adr/0001-choice.md': '# adr\n',
+    'docs/ideas.md': '# scratch ideas\n',
+    'poc/index.html': '<h1>proto</h1>\n',
+    'apps/ui-poc/index.html': '<h1>proto</h1>\n',
+    'src/epoch.ts': 'export const epoch = 0;\n',
     'research_notes/dump.md': '# dump\n',
     'src/leak.ts': 'export const p = "/Users/alice/dev/app";\n',
     'scripts/check.mjs': 'const dir = "/tmp/dota2-trivia-council-polish/benchmark";\n',
@@ -302,6 +308,11 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, fo
       'pitches/research/idea.md',
       'docs/audits/launch.md',
       'docs/plans/v2.md',
+      'docs/agents/domain.md',
+      'docs/adr/0001-choice.md',
+      'docs/ideas.md',
+      'poc/index.html',
+      'apps/ui-poc/index.html',
       'research_notes/dump.md',
       'src/leak.ts',
       'scripts/check.mjs',
@@ -312,6 +323,7 @@ test('red test: no-personal-leaks catches forbidden paths, built-in patterns, fo
       assert.ok(files.has(expected), `Expected violation for ${expected}`);
     }
     assert.equal(files.has('docs/safe-substring.md'), false);
+    assert.equal(files.has('src/epoch.ts'), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
