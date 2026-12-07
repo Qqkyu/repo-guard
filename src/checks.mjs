@@ -512,6 +512,8 @@ export function checkCiTriggers(files, rootDir, config) {
 const KNIP_JSON_RE = /(?:^|\/)\.?knip\.json$/;
 const PACKAGE_JSON_RE = /(?:^|\/)package\.json$/;
 const BLANKET_EXT_RE = /^(?:\*|[A-Za-z0-9]+|\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\})$/;
+const PREFIX_BLANKET_LEAF_RE =
+  /^[A-Za-z0-9_-]+\*(?:\.(?:\*|[A-Za-z0-9]+|\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\}))?$/;
 
 function normalizeKnipEntryPattern(raw) {
   return raw.trim().replace(/!$/, '').replace(/^\.\//, '');
@@ -527,7 +529,8 @@ function isBlanketKnipEntry(raw, dirSet) {
   const isBlanketLeaf =
     leaf === '*' ||
     leaf === '**' ||
-    (leaf.startsWith('*.') && BLANKET_EXT_RE.test(leaf.slice(2)));
+    (leaf.startsWith('*.') && BLANKET_EXT_RE.test(leaf.slice(2))) ||
+    PREFIX_BLANKET_LEAF_RE.test(leaf);
   if (!isBlanketLeaf) return false;
   const parents = segments.slice(0, -1);
   if (parents[parents.length - 1] === '__tests__') return false;
