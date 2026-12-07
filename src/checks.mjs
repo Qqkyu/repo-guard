@@ -512,12 +512,14 @@ export function checkCiTriggers(files, rootDir, config) {
 const KNIP_JSON_RE = /(?:^|\/)\.?knip\.json$/;
 const PACKAGE_JSON_RE = /(?:^|\/)package\.json$/;
 const BLANKET_EXT_RE = /^(?:\*|[A-Za-z0-9]+|\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\})$/;
+const PREFIX_BLANKET_LEAF_RE =
+  /^[A-Za-z0-9_-]+\*(?:\.(?:\*|[A-Za-z0-9]+|\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\}))?$/;
 
 function normalizeKnipEntryPattern(raw) {
   return raw.trim().replace(/!$/, '').replace(/^\.\//, '');
 }
 
-function isBlanketKnipEntry(raw, dirSet) {
+function isBlanketKnipEntry(raw, dirSet, { allowPrefixGlobs = true } = {}) {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.startsWith('!')) return false;
   const normalized = normalizeKnipEntryPattern(trimmed).replace(/\/+$/, '');
@@ -527,7 +529,8 @@ function isBlanketKnipEntry(raw, dirSet) {
   const isBlanketLeaf =
     leaf === '*' ||
     leaf === '**' ||
-    (leaf.startsWith('*.') && BLANKET_EXT_RE.test(leaf.slice(2)));
+    (leaf.startsWith('*.') && BLANKET_EXT_RE.test(leaf.slice(2))) ||
+    (!allowPrefixGlobs && PREFIX_BLANKET_LEAF_RE.test(leaf));
   if (!isBlanketLeaf) return false;
   const parents = segments.slice(0, -1);
   if (parents[parents.length - 1] === '__tests__') return false;
@@ -635,7 +638,14 @@ export function checkKnipEntries(files, rootDir, config) {
       const normalized = normalizeKnipEntryPattern(rawPattern);
       const count = usedCounts.get(rawPattern) ?? 0;
       usedCounts.set(rawPattern, count + 1);
-      if (allowed.has(normalized) || !isBlanketKnipEntry(rawPattern, dirSet)) continue;
+      if (
+        allowed.has(normalized) ||
+        !isBlanketKnipEntry(rawPattern, dirSet, {
+          allowPrefixGlobs: config.knipEntries.allowPrefixGlobs,
+        })
+      ) {
+        continue;
+      }
       const lines = linesByValue.get(rawPattern);
       const line = lines ? (lines[count] ?? lines[lines.length - 1]) : 1;
       violations.push({

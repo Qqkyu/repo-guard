@@ -95,6 +95,7 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     dirs: ['scripts', 'server', 'plugins', 'e2e'],
     allow: [],
+    allowPrefixGlobs: true,
   },
   envExample: {
     enabled: true,
@@ -269,6 +270,12 @@ function validateConfigShape(raw, sourceLabel) {
   }
   if (raw.knipEntries?.allow !== undefined) {
     assertStringArray(raw.knipEntries.allow, 'knipEntries.allow');
+  }
+  if (
+    raw.knipEntries?.allowPrefixGlobs !== undefined &&
+    typeof raw.knipEntries.allowPrefixGlobs !== 'boolean'
+  ) {
+    throw new Error('Config field "knipEntries.allowPrefixGlobs" must be a boolean.');
   }
   if (raw.envExample?.enabled !== undefined && typeof raw.envExample.enabled !== 'boolean') {
     throw new Error('Config field "envExample.enabled" must be a boolean.');
@@ -536,6 +543,10 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
         userRaw.knipEntries?.allow,
         repoRaw.knipEntries?.allow,
       ),
+      allowPrefixGlobs:
+        repoRaw.knipEntries?.allowPrefixGlobs ??
+        userRaw.knipEntries?.allowPrefixGlobs ??
+        DEFAULT_CONFIG.knipEntries.allowPrefixGlobs,
     },
     envExample: {
       enabled:
