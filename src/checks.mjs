@@ -2,7 +2,6 @@ import { readFileSync, statSync } from 'node:fs';
 import { extname, posix, resolve } from 'node:path';
 import { compileGlobs, matchesAny, normalizePath } from './glob.mjs';
 import {
-  computePnpmPatchHash,
   detectShebangExt,
   findAstroComments,
   findCssComments,
@@ -13,8 +12,6 @@ import {
   findWorkflowTriggers,
   findYamlComments,
   lineNumberAt,
-  parsePnpmLockPatches,
-  parsePnpmWorkspacePatches,
 } from './scanners.mjs';
 
 const JS_DIRECTIVE_RE =
@@ -729,11 +726,12 @@ export function checkEnvExample(files, rootDir, config) {
 }
 
 const PATCH_FILE_RE = /(?:^|\/)patches\/.+\.patch$/i;
-const PNPM_LOCK_RE = /(?:^|\/)pnpm-lock\.yaml$/;
 const PNPM_WORKSPACE_RE = /(?:^|\/)pnpm-workspace\.ya?ml$/;
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const WS_PATCH_LINE_RE = /^(?:'([^']*(?:''[^']*)*)'|"([^"\\]*(?:\\.[^"\\]*)*)"|([^:\s][^:]*?))\s*:\s*(.+)$/;
+const PATCH_APPROVAL_HINT =
+  'Patching dependencies requires explicit owner approval; remove the patch or allowlist it under dependencyPatches.allow in repo-guard.json (and run "pnpm install --frozen-lockfile --lockfile-only --offline" in your check script to verify patch hashes).';
 
-function resolveRepoRelativePath(baseDir, rawPath) {
+function resolvePatchPath(baseDir, rawPath) {
   const cleaned = String(rawPath).replace(/\\/g, '/').trim();
   if (!cleaned || cleaned.startsWith('/') || /^[A-Za-z]:\//.test(cleaned)) {
     return { path: cleaned, escapes: true };
@@ -746,12 +744,11 @@ function resolveRepoRelativePath(baseDir, rawPath) {
   return { path: normalizePath(joined), escapes: false };
 }
 
-function readPatchFileUtf8(rootDir, relPath) {
-  const full = resolve(rootDir, relPath);
+function fileExists(rootDir, relPath) {
   try {
-    return statSync(full).isFile() ? readFileSync(full, 'utf8') : null;
+    return statSync(resolve(rootDir, relPath)).isFile();
   } catch {
-    return null;
+    return false;
   }
 }
 
@@ -771,11 +768,33 @@ function collectManifestPatches(rel, source) {
       return { pkg, rawPath, line: idx === -1 ? 1 : lineNumberAt(source, idx) };
     });
   }
-  if (PNPM_WORKSPACE_RE.test(rel)) return parsePnpmWorkspacePatches(source);
-  return [];
+  if (!PNPM_WORKSPACE_RE.test(rel)) return [];
+  const entries = [];
+  const lines = source.split('\n');
+  let inBlock = false;
+  let entryIndent = null;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].endsWith('\r') ? lines[i].slice(0, -1) : lines[i];
+    const trimmed = raw.trimStart();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = raw.length - trimmed.length;
+    if (inBlock) {
+      if (indent === 0) break;
+      if (entryIndent === null) entryIndent = indent;
+      if (indent !== entryIndent) continue;
+      const m = WS_PATCH_LINE_RE.exec(trimmed);
+      if (!m) continue;
+      const pkg = m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2] !== undefined ? m[2] : m[3].trimEnd();
+      const rawPath = m[4].replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2');
+      entries.push({ pkg, rawPath, line: i + 1 });
+    } else if (indent === 0 && /^(?:patchedDependencies|'patchedDependencies'|"patchedDependencies")\s*:\s*(?:#.*)?$/.test(trimmed)) {
+      inBlock = true;
+    }
+  }
+  return entries;
 }
 
-export function checkDependencyPatches(files, rootDir, config, allFiles = files) {
+export function checkDependencyPatches(files, rootDir, config) {
   if (!config.dependencyPatches.enabled) return [];
   const violations = [];
   const push = (file, line, message) => violations.push({ rule: 'dependency-patches', file, line, message });
@@ -785,155 +804,42 @@ export function checkDependencyPatches(files, rootDir, config, allFiles = files)
     allowEntries.some(
       (entry) => entry.path === patchPath && (entry.package === undefined || entry.package === pkg),
     );
-  const manifestsByDir = new Map();
 
   for (const file of files) {
     const rel = normalizePath(file);
     if (PATCH_FILE_RE.test(rel) && !allowedPaths.has(rel)) {
-      push(
-        rel,
-        1,
-        `Unapproved dependency patch file "${rel}". Patching dependencies requires explicit owner approval; remove the patch or allowlist it under dependencyPatches.allow in repo-guard.json.`,
-      );
+      push(rel, 1, `Unapproved dependency patch file "${rel}". ${PATCH_APPROVAL_HINT}`);
     }
 
     if (!PACKAGE_JSON_RE.test(rel) && !PNPM_WORKSPACE_RE.test(rel)) continue;
     const source = readTextFileSafe(resolve(rootDir, rel));
     if (source === null) continue;
-    const declared = collectManifestPatches(rel, source);
-    if (declared.length === 0) continue;
-
     const baseDir = posix.dirname(rel);
-    let manifestMap = manifestsByDir.get(baseDir);
-    if (!manifestMap) {
-      manifestMap = new Map();
-      manifestsByDir.set(baseDir, manifestMap);
-    }
 
-    for (const { pkg, rawPath, line } of declared) {
+    for (const { pkg, rawPath, line } of collectManifestPatches(rel, source)) {
       if (typeof rawPath !== 'string' || !rawPath.trim()) {
-        push(
-          rel,
-          line,
-          `Invalid patchedDependencies path for "${pkg}". Patching dependencies requires explicit owner approval and allowlisting under dependencyPatches.allow in repo-guard.json.`,
-        );
+        push(rel, line, `Invalid patchedDependencies path for "${pkg}". ${PATCH_APPROVAL_HINT}`);
         continue;
       }
-      const resolved = resolveRepoRelativePath(baseDir, rawPath);
-      const allowed = !resolved.escapes && isAllowed(pkg, resolved.path);
-      const patchContent = allowed ? readPatchFileUtf8(rootDir, resolved.path) : null;
-      manifestMap.set(pkg, { pkg, patchPath: resolved.path, file: rel, allowed, patchContent });
-
-      if (!allowed) {
+      const resolved = resolvePatchPath(baseDir, rawPath);
+      if (resolved.escapes || !isAllowed(pkg, resolved.path)) {
+        push(rel, line, `Unapproved dependency patch "${pkg}" -> "${resolved.path}". ${PATCH_APPROVAL_HINT}`);
+      } else if (!fileExists(rootDir, resolved.path)) {
         push(
           rel,
           line,
-          `Unapproved dependency patch "${pkg}" -> "${resolved.path}". Patching dependencies requires explicit owner approval; remove the patch or allowlist it under dependencyPatches.allow in repo-guard.json.`,
-        );
-      } else if (patchContent === null) {
-        push(
-          rel,
-          line,
-          `Allowlisted dependency patch "${pkg}" points to missing file "${resolved.path}". Restore the patch file or remove the entry and run "pnpm install --lockfile-only".`,
+          `Allowlisted dependency patch "${pkg}" points to missing file "${resolved.path}". Restore the file or remove the patch entry.`,
         );
       }
     }
   }
 
-  const lockIgnore = compileGlobs(
-    (config.ignore ?? []).filter((pattern) => normalizePath(pattern) !== 'pnpm-lock.yaml'),
-  );
-
-  for (const file of allFiles) {
-    const rel = normalizePath(file);
-    if (!PNPM_LOCK_RE.test(rel) || matchesAny(rel, lockIgnore)) continue;
-    const source = readTextFileSafe(resolve(rootDir, rel));
-    if (source === null) continue;
-
-    const baseDir = posix.dirname(rel);
-    const manifestMap = manifestsByDir.get(baseDir) ?? new Map();
-    const { entries, patchHashRefs } = parsePnpmLockPatches(source);
-    const lockEntryByPkg = new Map();
-    const validHashes = new Set();
-    const skipRefHashes = new Set();
-    const staleHashes = new Map();
-
-    for (const entry of entries) {
-      lockEntryByPkg.set(entry.pkg, entry);
-      const manifest = manifestMap.get(entry.pkg);
-
-      if (!manifest) {
-        if (entry.hash) skipRefHashes.add(entry.hash);
-        push(
-          rel,
-          entry.line,
-          `patchedDependencies entry "${entry.pkg}" in ${rel} is not declared in package.json#pnpm.patchedDependencies. Run "pnpm install --lockfile-only" to sync the lockfile.`,
-        );
-        continue;
-      }
-
-      if (!manifest.allowed || manifest.patchContent === null) {
-        if (entry.hash) skipRefHashes.add(entry.hash);
-        continue;
-      }
-
-      if (entry.path !== null) {
-        const resolvedLock = resolveRepoRelativePath(baseDir, entry.path);
-        if (resolvedLock.escapes || resolvedLock.path !== manifest.patchPath) {
-          if (entry.hash) skipRefHashes.add(entry.hash);
-          push(
-            rel,
-            entry.pathLine ?? entry.line,
-            `patchedDependencies path for "${entry.pkg}" in ${rel} ("${resolvedLock.path}") does not match ${manifest.file} ("${manifest.patchPath}"). Run "pnpm install --lockfile-only" to sync the lockfile.`,
-          );
-          continue;
-        }
-      }
-
-      if (!entry.hash) {
-        push(
-          rel,
-          entry.line,
-          `patchedDependencies entry "${entry.pkg}" in ${rel} is missing a "hash" value. Run "pnpm install --lockfile-only" to regenerate it.`,
-        );
-        continue;
-      }
-
-      const expectedHash = computePnpmPatchHash(
-        manifest.patchContent,
-        SHA256_HEX_RE.test(entry.hash) ? 'sha256-hex' : 'md5-base32',
-      );
-      if (entry.hash.toLowerCase() === expectedHash) {
-        validHashes.add(entry.hash);
-      } else {
-        staleHashes.set(entry.hash, { pkg: entry.pkg, expectedHash });
-        push(
-          rel,
-          entry.hashLine ?? entry.line,
-          `Stale patch hash for "${entry.pkg}" (${manifest.patchPath}) in ${rel}: expected "${expectedHash}", found "${entry.hash}". Run "pnpm install --lockfile-only" to update the lockfile.`,
-        );
-      }
-    }
-
-    for (const manifest of manifestMap.values()) {
-      if (manifest.allowed && !lockEntryByPkg.has(manifest.pkg)) {
-        push(
-          rel,
-          1,
-          `Allowlisted dependency patch "${manifest.pkg}" (${manifest.patchPath}) from ${manifest.file} is missing from patchedDependencies in ${rel}. Run "pnpm install --lockfile-only" to update the lockfile.`,
-        );
-      }
-    }
-
-    for (const ref of patchHashRefs) {
-      if (validHashes.has(ref.hash) || skipRefHashes.has(ref.hash)) continue;
-      const stale = staleHashes.get(ref.hash);
+  for (const entry of allowEntries) {
+    if (!fileExists(rootDir, entry.path)) {
       push(
-        rel,
-        ref.line,
-        stale
-          ? `Stale patch_hash="${ref.hash}" reference for "${stale.pkg}" in ${rel} (expected "${stale.expectedHash}"). Run "pnpm install --lockfile-only" to update the lockfile.`
-          : `Unknown or orphaned patch_hash="${ref.hash}" reference in ${rel} does not match any verified patchedDependencies entry. Run "pnpm install --lockfile-only" to sync the lockfile.`,
+        'repo-guard.json',
+        1,
+        `Stale dependencyPatches.allow entry "${entry.path}" points to a missing file. Remove it from repo-guard.json.`,
       );
     }
   }

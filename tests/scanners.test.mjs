@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  computePnpmPatchHash,
   detectShebangExt,
   findAstroComments,
   findCssComments,
@@ -10,8 +9,6 @@ import {
   findPythonComments,
   findShellComments,
   findYamlComments,
-  parsePnpmLockPatches,
-  parsePnpmWorkspacePatches,
 } from '../src/scanners.mjs';
 
 test('findJsComments ignores strings, templates, regexes, and shebangs', () => {
@@ -319,45 +316,4 @@ test('findMarkdownLinks extracts inline, image, nested, angle-bracket, and refer
       [28, 'reference', './docs/ref 2.md'],
     ],
   );
-});
-
-test('computePnpmPatchHash normalizes CRLF to LF for md5-base32 and sha256-hex', () => {
-  const lf = 'diff --git a/index.js b/index.js\n-a\n+b\n';
-  const crlf = lf.replace(/\n/g, '\r\n');
-  assert.equal(computePnpmPatchHash(lf), computePnpmPatchHash(crlf));
-  assert.match(computePnpmPatchHash(lf), /^[a-z2-7]{26}$/);
-  assert.equal(computePnpmPatchHash(lf, 'sha256-hex'), computePnpmPatchHash(crlf, 'sha256-hex'));
-  assert.match(computePnpmPatchHash(lf, 'sha256-hex'), /^[0-9a-f]{64}$/);
-});
-
-test('parsePnpmLockPatches and parsePnpmWorkspacePatches extract entries and patch_hash refs', () => {
-  const lock = [
-    "lockfileVersion: '9.0'",
-    'patchedDependencies:',
-    "  '@scope/pkg@1.2.3':",
-    '    hash: abcdefghijklmnopqrstuvwxyz',
-    '    path: patches/@scope__pkg@1.2.3.patch',
-    '  postgres@3.4.9:',
-    '    hash: rjzkcbttnqmvs3te6kurbyssfi',
-    "    path: 'patches/postgres@3.4.9.patch'",
-    'snapshots:',
-    "  '@scope/pkg@1.2.3(patch_hash=abcdefghijklmnopqrstuvwxyz)(peer@1.0.0)': {}",
-    '  postgres@3.4.9(patch_hash=rjzkcbttnqmvs3te6kurbyssfi): {}',
-    '  # patch_hash=ignoredcommenthash',
-  ].join('\n');
-
-  const parsed = parsePnpmLockPatches(lock);
-  assert.deepEqual(parsed.entries, [
-    { pkg: '@scope/pkg@1.2.3', hash: 'abcdefghijklmnopqrstuvwxyz', hashLine: 4, path: 'patches/@scope__pkg@1.2.3.patch', pathLine: 5, line: 3 },
-    { pkg: 'postgres@3.4.9', hash: 'rjzkcbttnqmvs3te6kurbyssfi', hashLine: 7, path: 'patches/postgres@3.4.9.patch', pathLine: 8, line: 6 },
-  ]);
-  assert.deepEqual(parsed.patchHashRefs, [
-    { hash: 'abcdefghijklmnopqrstuvwxyz', line: 10 },
-    { hash: 'rjzkcbttnqmvs3te6kurbyssfi', line: 11 },
-  ]);
-
-  const ws = "packages:\n  - apps/*\npatchedDependencies:\n  '@scope/pkg@1.2.3': patches/@scope__pkg@1.2.3.patch\n";
-  assert.deepEqual(parsePnpmWorkspacePatches(ws), [
-    { pkg: '@scope/pkg@1.2.3', rawPath: 'patches/@scope__pkg@1.2.3.patch', line: 4 },
-  ]);
 });
