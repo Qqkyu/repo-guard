@@ -189,22 +189,13 @@ function assertDependencyPatchAllowList(value) {
       }
     }
     if (typeof item.path !== 'string' || !item.path.trim()) {
-      throw new Error(
-        'Each entry in "dependencyPatches.allow" must have a non-empty string "path".',
-      );
+      throw new Error('Each entry in "dependencyPatches.allow" must have a non-empty string "path".');
     }
     if (typeof item.reason !== 'string' || !item.reason.trim()) {
-      throw new Error(
-        'Each entry in "dependencyPatches.allow" must have a non-empty string "reason".',
-      );
+      throw new Error('Each entry in "dependencyPatches.allow" must have a non-empty string "reason".');
     }
-    if (
-      item.package !== undefined &&
-      (typeof item.package !== 'string' || !item.package.trim())
-    ) {
-      throw new Error(
-        'Optional "package" in "dependencyPatches.allow" entry must be a non-empty string.',
-      );
+    if (item.package !== undefined && (typeof item.package !== 'string' || !item.package.trim())) {
+      throw new Error('Optional "package" in "dependencyPatches.allow" entry must be a non-empty string.');
     }
   }
 }

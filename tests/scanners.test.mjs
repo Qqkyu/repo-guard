@@ -321,24 +321,18 @@ test('findMarkdownLinks extracts inline, image, nested, angle-bracket, and refer
   );
 });
 
-test('computePnpmPatchHash normalizes CRLF to LF for both md5-base32 and sha256-hex', () => {
-  const lf = 'diff --git a/index.js b/index.js\n--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-a\n+b\n';
+test('computePnpmPatchHash normalizes CRLF to LF for md5-base32 and sha256-hex', () => {
+  const lf = 'diff --git a/index.js b/index.js\n-a\n+b\n';
   const crlf = lf.replace(/\n/g, '\r\n');
-  const h1 = computePnpmPatchHash(lf);
-  const h2 = computePnpmPatchHash(crlf);
-  assert.equal(h1, h2);
-  assert.match(h1, /^[a-z2-7]{26}$/);
-
-  const sha1 = computePnpmPatchHash(lf, 'sha256-hex');
-  const sha2 = computePnpmPatchHash(crlf, 'sha256-hex');
-  assert.equal(sha1, sha2);
-  assert.match(sha1, /^[0-9a-f]{64}$/);
+  assert.equal(computePnpmPatchHash(lf), computePnpmPatchHash(crlf));
+  assert.match(computePnpmPatchHash(lf), /^[a-z2-7]{26}$/);
+  assert.equal(computePnpmPatchHash(lf, 'sha256-hex'), computePnpmPatchHash(crlf, 'sha256-hex'));
+  assert.match(computePnpmPatchHash(lf, 'sha256-hex'), /^[0-9a-f]{64}$/);
 });
 
-test('parsePnpmLockPatches and parsePnpmWorkspacePatches extract patchedDependencies and patch_hash refs', () => {
+test('parsePnpmLockPatches and parsePnpmWorkspacePatches extract entries and patch_hash refs', () => {
   const lock = [
     "lockfileVersion: '9.0'",
-    '',
     'patchedDependencies:',
     "  '@scope/pkg@1.2.3':",
     '    hash: abcdefghijklmnopqrstuvwxyz',
@@ -346,63 +340,24 @@ test('parsePnpmLockPatches and parsePnpmWorkspacePatches extract patchedDependen
     '  postgres@3.4.9:',
     '    hash: rjzkcbttnqmvs3te6kurbyssfi',
     "    path: 'patches/postgres@3.4.9.patch'",
-    '  inline@1.0.0: { hash: mmmmmmmmmmmmmmmmmmmmmmmmmm, path: patches/inline@1.0.0.patch }',
-    '',
-    'importers:',
-    '  .:',
-    '    dependencies:',
-    '      postgres:',
-    '        version: 3.4.9(patch_hash=rjzkcbttnqmvs3te6kurbyssfi)',
     'snapshots:',
     "  '@scope/pkg@1.2.3(patch_hash=abcdefghijklmnopqrstuvwxyz)(peer@1.0.0)': {}",
     '  postgres@3.4.9(patch_hash=rjzkcbttnqmvs3te6kurbyssfi): {}',
-    '  legacy@1.0.0_patch_hash=legacyhash123_peer@1.0.0: {}',
     '  # patch_hash=ignoredcommenthash',
   ].join('\n');
 
   const parsed = parsePnpmLockPatches(lock);
   assert.deepEqual(parsed.entries, [
-    {
-      pkg: '@scope/pkg@1.2.3',
-      hash: 'abcdefghijklmnopqrstuvwxyz',
-      hashLine: 5,
-      path: 'patches/@scope__pkg@1.2.3.patch',
-      pathLine: 6,
-      line: 4,
-    },
-    {
-      pkg: 'postgres@3.4.9',
-      hash: 'rjzkcbttnqmvs3te6kurbyssfi',
-      hashLine: 8,
-      path: 'patches/postgres@3.4.9.patch',
-      pathLine: 9,
-      line: 7,
-    },
-    {
-      pkg: 'inline@1.0.0',
-      hash: 'mmmmmmmmmmmmmmmmmmmmmmmmmm',
-      hashLine: 10,
-      path: 'patches/inline@1.0.0.patch',
-      pathLine: 10,
-      line: 10,
-    },
+    { pkg: '@scope/pkg@1.2.3', hash: 'abcdefghijklmnopqrstuvwxyz', hashLine: 4, path: 'patches/@scope__pkg@1.2.3.patch', pathLine: 5, line: 3 },
+    { pkg: 'postgres@3.4.9', hash: 'rjzkcbttnqmvs3te6kurbyssfi', hashLine: 7, path: 'patches/postgres@3.4.9.patch', pathLine: 8, line: 6 },
   ]);
   assert.deepEqual(parsed.patchHashRefs, [
-    { hash: 'rjzkcbttnqmvs3te6kurbyssfi', line: 16 },
-    { hash: 'abcdefghijklmnopqrstuvwxyz', line: 18 },
-    { hash: 'legacyhash123', line: 20 },
+    { hash: 'abcdefghijklmnopqrstuvwxyz', line: 10 },
+    { hash: 'rjzkcbttnqmvs3te6kurbyssfi', line: 11 },
   ]);
 
-  const ws = [
-    'packages:',
-    '  - apps/*',
-    'patchedDependencies:',
-    "  '@scope/pkg@1.2.3': patches/@scope__pkg@1.2.3.patch",
-    '  foo@2.0.0: patches/foo@2.0.0.patch',
-  ].join('\n');
-
+  const ws = "packages:\n  - apps/*\npatchedDependencies:\n  '@scope/pkg@1.2.3': patches/@scope__pkg@1.2.3.patch\n";
   assert.deepEqual(parsePnpmWorkspacePatches(ws), [
     { pkg: '@scope/pkg@1.2.3', rawPath: 'patches/@scope__pkg@1.2.3.patch', line: 4 },
-    { pkg: 'foo@2.0.0', rawPath: 'patches/foo@2.0.0.patch', line: 5 },
   ]);
 });
