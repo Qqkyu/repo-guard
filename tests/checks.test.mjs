@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { runChecks } from '../src/index.mjs';
@@ -952,7 +952,7 @@ test('red test: executable-skill-bins requires 100755 git mode on shebang script
     'bin/good-cli.mjs': '#!/usr/bin/env node\nconsole.log(1);\n',
     'bin/bad-cli.mjs': '#!/usr/bin/env node\nconsole.log(2);\n',
     'bin/unstaged-chmod.sh': '#!/usr/bin/env bash\necho ok\n',
-    'bin/lost-disk-bit.sh': '#!/usr/bin/env bash\necho ok\n',
+    'bin/indexed-exec-no-disk-bit.sh': '#!/usr/bin/env bash\necho ok\n',
     'bin/README.md': '# bin notes\n',
     '.agents/skills/verify-app/bin/verify-app.mjs': '#!/usr/bin/env node\nconsole.log(3);\n',
     '.agents/skills/verify-app/bin/doctor.yml': 'host: localhost\n',
@@ -961,19 +961,25 @@ test('red test: executable-skill-bins requires 100755 git mode on shebang script
     '.agents/skills/verify-app/scripts/helper.mjs': 'export const ok = true;\n',
     '.agents/skills/verify-app/lib/util.mjs': '#!/usr/bin/env node\nconsole.log(4);\n',
     'scripts/local.sh': '#!/usr/bin/env bash\necho local\n',
+    'scripts/link-target.sh': '#!/usr/bin/env bash\necho target\n',
   });
 
   try {
     chmodSync(join(dir, 'bin/good-cli.mjs'), 0o755);
-    chmodSync(join(dir, 'bin/lost-disk-bit.sh'), 0o755);
+    chmodSync(join(dir, 'bin/indexed-exec-no-disk-bit.sh'), 0o755);
     chmodSync(join(dir, '.agents/skills/verify-app/scripts/ok.sh'), 0o755);
+    symlinkSync('../scripts/link-target.sh', join(dir, 'bin/linked-tool'));
 
     execFileSync('git', ['add', '.'], { cwd: dir });
 
     chmodSync(join(dir, 'bin/unstaged-chmod.sh'), 0o755);
-    chmodSync(join(dir, 'bin/lost-disk-bit.sh'), 0o644);
+    chmodSync(join(dir, 'bin/indexed-exec-no-disk-bit.sh'), 0o644);
+    chmodSync(join(dir, 'scripts/link-target.sh'), 0o755);
 
-    writeFileSync(join(dir, '.agents/skills/verify-app/bin/new-untracked.sh'), '#!/usr/bin/env bash\necho new\n');
+    writeFileSync(
+      join(dir, '.agents/skills/verify-app/bin/new-untracked.sh'),
+      '#!/usr/bin/env bash\necho new\n',
+    );
 
     const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, false);
@@ -984,7 +990,7 @@ test('red test: executable-skill-bins requires 100755 git mode on shebang script
         'executable-skill-bins:.agents/skills/verify-app/bin/verify-app.mjs:1',
         'executable-skill-bins:.agents/skills/verify-app/scripts/run.sh:1',
         'executable-skill-bins:bin/bad-cli.mjs:1',
-        'executable-skill-bins:bin/lost-disk-bit.sh:1',
+        'executable-skill-bins:bin/linked-tool:1',
         'executable-skill-bins:bin/unstaged-chmod.sh:1',
       ],
     );
@@ -996,8 +1002,23 @@ test('red test: executable-skill-bins requires 100755 git mode on shebang script
       skillBinViolation.message,
       /chmod \+x \.agents\/skills\/verify-app\/bin\/verify-app\.mjs/,
     );
+    assert.match(
+      skillBinViolation.message,
+      /git update-index --chmod=\+x \.agents\/skills\/verify-app\/bin\/verify-app\.mjs/,
+    );
     assert.match(skillBinViolation.message, /100644/);
     assert.match(skillBinViolation.message, /executableSkillBins\.allow/);
+
+    const linkViolation = result.violations.find((v) => v.file === 'bin/linked-tool');
+    assert.match(linkViolation.message, /scripts\/link-target\.sh/);
+    assert.match(linkViolation.message, /chmod \+x scripts\/link-target\.sh/);
+
+    execFileSync('git', ['add', 'scripts/link-target.sh'], { cwd: dir });
+    const afterLinkFix = runIsolated({ rootDir: dir });
+    assert.equal(
+      afterLinkFix.violations.some((v) => v.file === 'bin/linked-tool'),
+      false,
+    );
 
     writeFileSync(
       join(dir, 'repo-guard.json'),
@@ -1006,7 +1027,6 @@ test('red test: executable-skill-bins requires 100755 git mode on shebang script
           allow: [
             'bin/bad-cli.mjs',
             'bin/unstaged-chmod.sh',
-            'bin/lost-disk-bit.sh',
             '.agents/skills/verify-app/bin/**',
             '.agents/skills/verify-app/scripts/run.sh',
           ],
@@ -1036,6 +1056,26 @@ test('red test: executable-skill-bins requires 100755 git mode on shebang script
       JSON.stringify({ executableSkillBins: { enabled: false } }),
     );
     assert.equal(runIsolated({ rootDir: dir }).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('executable-skill-bins validates config shape and enforces git index mode from nested rootDir', () => {
+  const dir = makeTempRepo({
+    'packages/app/bin/run': '#!/usr/bin/env bash\necho run\n',
+  });
+
+  try {
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    chmodSync(join(dir, 'packages/app/bin/run'), 0o755);
+
+    const nestedRes = runIsolated({ rootDir: join(dir, 'packages/app') });
+    assert.equal(nestedRes.ok, false);
+    assert.deepEqual(
+      nestedRes.violations.map((v) => `${v.rule}:${v.file}`),
+      ['executable-skill-bins:bin/run'],
+    );
 
     writeFileSync(
       join(dir, 'repo-guard.json'),
