@@ -102,6 +102,10 @@ export const DEFAULT_CONFIG = {
     allow: [],
     ignore: [],
   },
+  dependencyPatches: {
+    enabled: true,
+    allow: [],
+  },
   executableSkillBins: {
     enabled: true,
     paths: ['bin/**', '.agents/skills/*/{bin,scripts}/**'],
@@ -121,6 +125,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'ciTriggers',
   'knipEntries',
   'envExample',
+  'dependencyPatches',
   'executableSkillBins',
 ]);
 
@@ -166,6 +171,37 @@ function assertCommentAllowList(value) {
     }
     if (typeof item.text !== 'string' || !item.text.trim()) {
       throw new Error('Each entry in "comments.allow" must have a non-empty string "text".');
+    }
+  }
+}
+
+function assertDependencyPatchAllowList(value) {
+  if (!Array.isArray(value)) {
+    throw new Error(
+      'Config field "dependencyPatches.allow" must be an array of { path, reason, package? } objects.',
+    );
+  }
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(
+        'Each entry in "dependencyPatches.allow" must be a { path, reason, package? } object.',
+      );
+    }
+    for (const key of Object.keys(item)) {
+      if (key !== 'path' && key !== 'reason' && key !== 'package') {
+        throw new Error(
+          `Unknown key "${key}" in "dependencyPatches.allow" entry (allowed: path, reason, package).`,
+        );
+      }
+    }
+    if (typeof item.path !== 'string' || !item.path.trim()) {
+      throw new Error('Each entry in "dependencyPatches.allow" must have a non-empty string "path".');
+    }
+    if (typeof item.reason !== 'string' || !item.reason.trim()) {
+      throw new Error('Each entry in "dependencyPatches.allow" must have a non-empty string "reason".');
+    }
+    if (item.package !== undefined && (typeof item.package !== 'string' || !item.package.trim())) {
+      throw new Error('Optional "package" in "dependencyPatches.allow" entry must be a non-empty string.');
     }
   }
 }
@@ -289,6 +325,15 @@ function validateConfigShape(raw, sourceLabel) {
     assertStringArray(raw.envExample.ignore, 'envExample.ignore');
   }
   if (
+    raw.dependencyPatches?.enabled !== undefined &&
+    typeof raw.dependencyPatches.enabled !== 'boolean'
+  ) {
+    throw new Error('Config field "dependencyPatches.enabled" must be a boolean.');
+  }
+  if (raw.dependencyPatches?.allow !== undefined) {
+    assertDependencyPatchAllowList(raw.dependencyPatches.allow);
+  }
+  if (
     raw.executableSkillBins?.enabled !== undefined &&
     typeof raw.executableSkillBins.enabled !== 'boolean'
   ) {
@@ -328,6 +373,27 @@ function mergeCommentAllowLists(...lists) {
         text: entry.text.replace(/\r\n/g, '\n').trim(),
       };
       const key = `${normalized.file}\0${normalized.text}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(normalized);
+      }
+    }
+  }
+  return out;
+}
+
+function mergeDependencyPatchAllowLists(...lists) {
+  const out = [];
+  const seen = new Set();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const entry of list) {
+      const normalized = {
+        path: normalizePath(entry.path.trim()),
+        reason: entry.reason.trim(),
+        ...(entry.package !== undefined ? { package: entry.package.trim() } : {}),
+      };
+      const key = `${normalized.path}\0${normalized.package ?? ''}`;
       if (!seen.has(key)) {
         seen.add(key);
         out.push(normalized);
@@ -574,6 +640,17 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
         DEFAULT_CONFIG.envExample.ignore,
         userRaw.envExample?.ignore,
         repoRaw.envExample?.ignore,
+      ),
+    },
+    dependencyPatches: {
+      enabled:
+        repoRaw.dependencyPatches?.enabled ??
+        userRaw.dependencyPatches?.enabled ??
+        DEFAULT_CONFIG.dependencyPatches.enabled,
+      allow: mergeDependencyPatchAllowLists(
+        DEFAULT_CONFIG.dependencyPatches.allow,
+        userRaw.dependencyPatches?.allow,
+        repoRaw.dependencyPatches?.allow,
       ),
     },
     executableSkillBins: {
