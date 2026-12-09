@@ -941,3 +941,101 @@ test('red test: no-unused-env-example catches unread keys across env example fil
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('red test: dependency-patches rejects unapproved patch files, manifest entries, and stale allowlist entries', () => {
+  const patchBody = 'diff --git a/index.js b/index.js\n-1\n+2\n';
+  const dir = makeTempRepo({
+    'patches/README.md': '# Patches\n',
+    'patches/@scope__pkg@1.0.0.patch': patchBody,
+    'patches/stray@1.0.0.patch': patchBody,
+    'vendor/custom.patch': patchBody,
+    'package.json': JSON.stringify(
+      {
+        name: 'fixture',
+        pnpm: {
+          patchedDependencies: {
+            '@scope/pkg@1.0.0': './patches/@scope__pkg@1.0.0.patch',
+            'custom@1.0.0': 'vendor/custom.patch',
+          },
+        },
+      },
+      null,
+      2,
+    ),
+    'pnpm-workspace.yaml': 'packages:\n  - apps/*\npatchedDependencies:\n  ws-pkg@1.0.0: patches/stray@1.0.0.patch\n',
+  });
+
+  try {
+    const unapproved = runIsolated({ rootDir: dir });
+    assert.equal(unapproved.ok, false);
+    assert.deepEqual(
+      unapproved.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'dependency-patches:package.json:5',
+        'dependency-patches:package.json:6',
+        'dependency-patches:patches/@scope__pkg@1.0.0.patch:1',
+        'dependency-patches:patches/stray@1.0.0.patch:1',
+        'dependency-patches:pnpm-workspace.yaml:4',
+      ],
+    );
+    for (const v of unapproved.violations) {
+      assert.match(v.message, /explicit owner approval/i);
+      assert.match(v.message, /dependencyPatches\.allow/);
+      assert.match(v.message, /pnpm install --frozen-lockfile --lockfile-only --offline/);
+    }
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ dependencyPatches: { allow: [{ path: 'patches/*.patch', reason: 'no globs' }] } }),
+    );
+    assert.equal(runIsolated({ rootDir: dir }).ok, false);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        dependencyPatches: {
+          allow: [
+            { path: 'patches/@scope__pkg@1.0.0.patch', package: '@scope/pkg@0.9.0', reason: 'wrong pin' },
+            { path: 'patches/stray@1.0.0.patch', reason: 'approved' },
+            { path: 'vendor/custom.patch', reason: 'approved' },
+          ],
+        },
+      }),
+    );
+    assert.deepEqual(
+      runIsolated({ rootDir: dir }).violations.map((v) => `${v.rule}:${v.file}:${v.line}`),
+      ['dependency-patches:package.json:5'],
+    );
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        dependencyPatches: {
+          allow: [
+            { path: 'patches/@scope__pkg@1.0.0.patch', package: '@scope/pkg@1.0.0', reason: 'approved' },
+            { path: 'patches/stray@1.0.0.patch', reason: 'approved' },
+            { path: 'vendor/custom.patch', reason: 'approved' },
+          ],
+        },
+      }),
+    );
+    assert.equal(runIsolated({ rootDir: dir }).ok, true);
+
+    rmSync(join(dir, 'vendor/custom.patch'));
+    assert.deepEqual(
+      runIsolated({ rootDir: dir }).violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      ['dependency-patches:package.json:6', 'dependency-patches:repo-guard.json:1'],
+    );
+
+    writeFileSync(join(dir, 'repo-guard.json'), JSON.stringify({ dependencyPatches: { enabled: false } }));
+    assert.equal(runIsolated({ rootDir: dir }).ok, true);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ dependencyPatches: { allow: [{ path: 'patches/a.patch' }] } }),
+    );
+    assert.throws(() => runIsolated({ rootDir: dir }), /reason/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
