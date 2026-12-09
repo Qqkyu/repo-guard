@@ -7,6 +7,7 @@ import {
   checkComments,
   checkDatedFiles,
   checkEnvExample,
+  checkExecutableSkillBins,
   checkKnipEntries,
   checkLargeFiles,
   checkMarkdownLinks,
@@ -80,6 +81,7 @@ export function runChecks({ rootDir = process.cwd(), configPath, userConfigPath,
     ...checkCiTriggers(files, resolvedRoot, config),
     ...checkKnipEntries(files, resolvedRoot, config),
     ...checkEnvExample(files, resolvedRoot, config),
+    ...checkExecutableSkillBins(files, resolvedRoot, config),
   ];
 
   return {
