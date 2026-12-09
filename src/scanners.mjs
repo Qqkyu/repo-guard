@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 const REGEX_PRECEDING_WORDS = new Set([
   'return',
   'throw',
@@ -1497,4 +1499,398 @@ export function findWorkflowTriggers(source) {
       ? pushFilters(entryValue(entry, value.children))
       : { branches: null, branchesIgnore: false, tagsOnly: false }),
   }));
+}
+
+const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+
+export function computePnpmPatchHash(source, algorithm = 'md5-base32') {
+  const normalized = source.replace(/\r\n/g, '\n');
+  if (algorithm === 'sha256-hex') {
+    return createHash('sha256').update(normalized, 'utf8').digest('hex');
+  }
+  const digest = createHash('md5').update(normalized, 'utf8').digest();
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of digest) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return out.slice(0, 26);
+}
+
+function stripInlineYamlComment(text) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inSingle) {
+      if (ch === "'") {
+        if (text[i + 1] === "'") {
+          i++;
+          continue;
+        }
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'" && (i === 0 || /[\s\[{,:]/.test(text[i - 1]))) {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"' && (i === 0 || /[\s\[{,:]/.test(text[i - 1]))) {
+      inDouble = true;
+      continue;
+    }
+    if (ch === '#' && (i === 0 || text[i - 1] === ' ' || text[i - 1] === '\t')) {
+      return text.slice(0, i).trimEnd();
+    }
+  }
+  return text.trimEnd();
+}
+
+function unquoteYamlScalar(raw) {
+  const trimmed = stripInlineYamlComment(raw).trim();
+  if (trimmed.length >= 2 && trimmed[0] === "'" && trimmed[trimmed.length - 1] === "'") {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed[trimmed.length - 1] === '"') {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  return trimmed;
+}
+
+function parseYamlMappingLine(content) {
+  const len = content.length;
+  if (len === 0) return null;
+
+  if (content[0] === "'") {
+    let i = 1;
+    while (i < len) {
+      if (content[i] === "'") {
+        if (content[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        const key = content.slice(1, i).replace(/''/g, "'");
+        let j = i + 1;
+        while (j < len && (content[j] === ' ' || content[j] === '\t')) j++;
+        if (content[j] !== ':') return null;
+        if (j + 1 < len && content[j + 1] !== ' ' && content[j + 1] !== '\t') return null;
+        return { key, rest: stripInlineYamlComment(content.slice(j + 1)).trim() };
+      }
+      i++;
+    }
+    return null;
+  }
+
+  if (content[0] === '"') {
+    let i = 1;
+    while (i < len) {
+      if (content[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (content[i] === '"') {
+        let key;
+        try {
+          key = JSON.parse(content.slice(0, i + 1));
+        } catch {
+          key = content.slice(1, i);
+        }
+        let j = i + 1;
+        while (j < len && (content[j] === ' ' || content[j] === '\t')) j++;
+        if (content[j] !== ':') return null;
+        if (j + 1 < len && content[j + 1] !== ' ' && content[j + 1] !== '\t') return null;
+        return { key, rest: stripInlineYamlComment(content.slice(j + 1)).trim() };
+      }
+      i++;
+    }
+    return null;
+  }
+
+  for (let i = 0; i < len; i++) {
+    if (content[i] === ':' && (i + 1 === len || content[i + 1] === ' ' || content[i + 1] === '\t')) {
+      const key = content.slice(0, i).trimEnd();
+      if (!key) return null;
+      return { key, rest: stripInlineYamlComment(content.slice(i + 1)).trim() };
+    }
+  }
+
+  return null;
+}
+
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let inSingle = false;
+  let inDouble = false;
+  let depth = 0;
+  let start = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inSingle) {
+      if (ch === "'") {
+        if (text[i + 1] === "'") {
+          i++;
+          continue;
+        }
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      depth++;
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      if (depth > 0) depth--;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function parseYamlFlowMap(text) {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+  const inner = trimmed.slice(1, -1).trim();
+  const out = {};
+  if (!inner) return out;
+  for (const part of splitTopLevelCommas(inner)) {
+    const parsed = parseYamlMappingLine(part.trim());
+    if (!parsed) continue;
+    out[parsed.key] = parsed.rest;
+  }
+  return out;
+}
+
+const PATCH_HASH_REF_RE = /(?:\(patch_hash=([^)\s'"]+)|_patch_hash=([^_()\s:'",]+))/g;
+
+export function parsePnpmLockPatches(source) {
+  const entries = [];
+  const seenPatchHashes = new Map();
+  const lines = source.split('\n');
+
+  let inPatchedDeps = false;
+  let entryIndent = null;
+  let currentEntry = null;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const lineNum = idx + 1;
+    const rawLine = lines[idx].endsWith('\r') ? lines[idx].slice(0, -1) : lines[idx];
+    const trimmedStart = rawLine.trimStart();
+    if (!trimmedStart || trimmedStart.startsWith('#')) continue;
+
+    const indent = rawLine.length - trimmedStart.length;
+
+    if (inPatchedDeps) {
+      if (indent === 0) {
+        inPatchedDeps = false;
+        entryIndent = null;
+        currentEntry = null;
+      } else {
+        if (entryIndent === null) entryIndent = indent;
+        if (indent === entryIndent) {
+          const parsed = parseYamlMappingLine(trimmedStart);
+          if (parsed) {
+            const entry = {
+              pkg: parsed.key,
+              hash: null,
+              hashLine: null,
+              path: null,
+              pathLine: null,
+              line: lineNum,
+            };
+            if (parsed.rest.startsWith('{')) {
+              const flow = parseYamlFlowMap(parsed.rest);
+              if (flow) {
+                if (flow.hash !== undefined) {
+                  entry.hash = unquoteYamlScalar(flow.hash) || null;
+                  entry.hashLine = lineNum;
+                }
+                if (flow.path !== undefined) {
+                  entry.path = unquoteYamlScalar(flow.path) || null;
+                  entry.pathLine = lineNum;
+                }
+              }
+            } else if (parsed.rest && !/^(?:null|~)$/.test(parsed.rest)) {
+              entry.hash = unquoteYamlScalar(parsed.rest) || null;
+              entry.hashLine = lineNum;
+            }
+            entries.push(entry);
+            currentEntry = entry;
+          }
+        } else if (indent > entryIndent && currentEntry) {
+          const parsed = parseYamlMappingLine(trimmedStart);
+          if (parsed) {
+            if (parsed.key === 'hash') {
+              currentEntry.hash = unquoteYamlScalar(parsed.rest) || null;
+              currentEntry.hashLine = lineNum;
+            } else if (parsed.key === 'path') {
+              currentEntry.path = unquoteYamlScalar(parsed.rest) || null;
+              currentEntry.pathLine = lineNum;
+            }
+          }
+        }
+      }
+    }
+
+    if (indent === 0 && !inPatchedDeps) {
+      const parsed = parseYamlMappingLine(trimmedStart);
+      if (parsed && parsed.key === 'patchedDependencies') {
+        if (parsed.rest.startsWith('{')) {
+          const flow = parseYamlFlowMap(parsed.rest);
+          if (flow) {
+            for (const [pkg, rawVal] of Object.entries(flow)) {
+              const entry = {
+                pkg,
+                hash: null,
+                hashLine: null,
+                path: null,
+                pathLine: null,
+                line: lineNum,
+              };
+              if (rawVal.startsWith('{')) {
+                const inner = parseYamlFlowMap(rawVal);
+                if (inner) {
+                  if (inner.hash !== undefined) {
+                    entry.hash = unquoteYamlScalar(inner.hash) || null;
+                    entry.hashLine = lineNum;
+                  }
+                  if (inner.path !== undefined) {
+                    entry.path = unquoteYamlScalar(inner.path) || null;
+                    entry.pathLine = lineNum;
+                  }
+                }
+              } else if (rawVal && !/^(?:null|~)$/.test(rawVal)) {
+                entry.hash = unquoteYamlScalar(rawVal) || null;
+                entry.hashLine = lineNum;
+              }
+              entries.push(entry);
+            }
+          }
+        } else if (!parsed.rest) {
+          inPatchedDeps = true;
+          entryIndent = null;
+          currentEntry = null;
+        }
+      }
+    }
+
+    if (rawLine.includes('patch_hash=')) {
+      const uncommented = stripInlineYamlComment(rawLine);
+      PATCH_HASH_REF_RE.lastIndex = 0;
+      let match;
+      while ((match = PATCH_HASH_REF_RE.exec(uncommented)) !== null) {
+        const hash = match[1] ?? match[2];
+        if (hash && !seenPatchHashes.has(hash)) {
+          seenPatchHashes.set(hash, lineNum);
+        }
+      }
+    }
+  }
+
+  return {
+    entries,
+    patchHashRefs: [...seenPatchHashes.entries()].map(([hash, line]) => ({ hash, line })),
+  };
+}
+
+export function parsePnpmWorkspacePatches(source) {
+  const entries = [];
+  const lines = source.split('\n');
+  let inPatchedDeps = false;
+  let entryIndent = null;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const lineNum = idx + 1;
+    const rawLine = lines[idx].endsWith('\r') ? lines[idx].slice(0, -1) : lines[idx];
+    const trimmedStart = rawLine.trimStart();
+    if (!trimmedStart || trimmedStart.startsWith('#')) continue;
+
+    const indent = rawLine.length - trimmedStart.length;
+
+    if (inPatchedDeps) {
+      if (indent === 0) {
+        inPatchedDeps = false;
+        entryIndent = null;
+      } else {
+        if (entryIndent === null) entryIndent = indent;
+        if (indent === entryIndent) {
+          const parsed = parseYamlMappingLine(trimmedStart);
+          if (parsed) {
+            entries.push({
+              pkg: parsed.key,
+              rawPath: unquoteYamlScalar(parsed.rest),
+              line: lineNum,
+            });
+          }
+        }
+      }
+    }
+
+    if (indent === 0 && !inPatchedDeps) {
+      const parsed = parseYamlMappingLine(trimmedStart);
+      if (parsed && parsed.key === 'patchedDependencies') {
+        if (parsed.rest.startsWith('{')) {
+          const flow = parseYamlFlowMap(parsed.rest);
+          if (flow) {
+            for (const [pkg, rawVal] of Object.entries(flow)) {
+              entries.push({
+                pkg,
+                rawPath: unquoteYamlScalar(rawVal),
+                line: lineNum,
+              });
+            }
+          }
+        } else if (!parsed.rest) {
+          inPatchedDeps = true;
+          entryIndent = null;
+        }
+      }
+    }
+  }
+
+  return entries;
 }
