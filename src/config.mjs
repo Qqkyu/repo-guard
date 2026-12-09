@@ -106,6 +106,11 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     allow: [],
   },
+  executableSkillBins: {
+    enabled: true,
+    paths: ['bin/**', '.agents/skills/*/{bin,scripts}/**'],
+    allow: [],
+  },
 };
 
 const ALLOWED_TOP_KEYS = new Set([
@@ -121,6 +126,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'knipEntries',
   'envExample',
   'dependencyPatches',
+  'executableSkillBins',
 ]);
 
 function readJsonFile(filePath) {
@@ -326,6 +332,18 @@ function validateConfigShape(raw, sourceLabel) {
   }
   if (raw.dependencyPatches?.allow !== undefined) {
     assertDependencyPatchAllowList(raw.dependencyPatches.allow);
+  }
+  if (
+    raw.executableSkillBins?.enabled !== undefined &&
+    typeof raw.executableSkillBins.enabled !== 'boolean'
+  ) {
+    throw new Error('Config field "executableSkillBins.enabled" must be a boolean.');
+  }
+  if (raw.executableSkillBins?.paths !== undefined) {
+    assertStringArray(raw.executableSkillBins.paths, 'executableSkillBins.paths');
+  }
+  if (raw.executableSkillBins?.allow !== undefined) {
+    assertStringArray(raw.executableSkillBins.allow, 'executableSkillBins.allow');
   }
 }
 
@@ -633,6 +651,22 @@ export function loadConfig({ rootDir, configPath, userConfigPath, env = process.
         DEFAULT_CONFIG.dependencyPatches.allow,
         userRaw.dependencyPatches?.allow,
         repoRaw.dependencyPatches?.allow,
+      ),
+    },
+    executableSkillBins: {
+      enabled:
+        repoRaw.executableSkillBins?.enabled ??
+        userRaw.executableSkillBins?.enabled ??
+        DEFAULT_CONFIG.executableSkillBins.enabled,
+      paths: [
+        ...(repoRaw.executableSkillBins?.paths ??
+          userRaw.executableSkillBins?.paths ??
+          DEFAULT_CONFIG.executableSkillBins.paths),
+      ],
+      allow: mergeLists(
+        DEFAULT_CONFIG.executableSkillBins.allow,
+        userRaw.executableSkillBins?.allow,
+        repoRaw.executableSkillBins?.allow,
       ),
     },
   };

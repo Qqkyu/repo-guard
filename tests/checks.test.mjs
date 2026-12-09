@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { runChecks } from '../src/index.mjs';
@@ -97,6 +97,7 @@ test('clean repository passes all checks', () => {
   });
 
   try {
+    chmodSync(join(dir, 'bin/verify-tool'), 0o755);
     const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   } finally {
@@ -120,6 +121,9 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
   });
 
   try {
+    chmodSync(join(dir, 'bin/extless-sh'), 0o755);
+    chmodSync(join(dir, 'bin/extless-py'), 0o755);
+    chmodSync(join(dir, 'bin/extless-js'), 0o755);
     const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, false);
     assert.deepEqual(
@@ -217,6 +221,7 @@ test('comments.checkShebangs and comments.pythonDocstrings can be disabled via c
   });
 
   try {
+    chmodSync(join(dir, 'bin/extless-sh'), 0o755);
     const result = runIsolated({ rootDir: dir });
     assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   } finally {
@@ -1035,6 +1040,194 @@ test('red test: dependency-patches rejects unapproved patch files, manifest entr
       JSON.stringify({ dependencyPatches: { allow: [{ path: 'patches/a.patch' }] } }),
     );
     assert.throws(() => runIsolated({ rootDir: dir }), /reason/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('red test: executable-skill-bins requires 100755 git mode on shebang scripts in bin and skill dirs', () => {
+  const dir = makeTempRepo({
+    'bin/good-cli.mjs': '#!/usr/bin/env node\nconsole.log(1);\n',
+    'bin/bad-cli.mjs': '#!/usr/bin/env node\nconsole.log(2);\n',
+    'bin/unstaged-chmod.sh': '#!/usr/bin/env bash\necho ok\n',
+    'bin/indexed-exec-no-disk-bit.sh': '#!/usr/bin/env bash\necho ok\n',
+    'bin/README.md': '# bin notes\n',
+    '.agents/skills/verify-app/bin/verify-app.mjs': '#!/usr/bin/env node\nconsole.log(3);\n',
+    '.agents/skills/verify-app/bin/doctor.yml': 'host: localhost\n',
+    '.agents/skills/verify-app/scripts/run.sh': '#!/usr/bin/env bash\necho run\n',
+    '.agents/skills/verify-app/scripts/ok.sh': '#!/usr/bin/env bash\necho ok\n',
+    '.agents/skills/verify-app/scripts/helper.mjs': 'export const ok = true;\n',
+    '.agents/skills/verify-app/lib/util.mjs': '#!/usr/bin/env node\nconsole.log(4);\n',
+    'scripts/local.sh': '#!/usr/bin/env bash\necho local\n',
+    'scripts/link-target.sh': '#!/usr/bin/env bash\necho target\n',
+  });
+
+  try {
+    chmodSync(join(dir, 'bin/good-cli.mjs'), 0o755);
+    chmodSync(join(dir, 'bin/indexed-exec-no-disk-bit.sh'), 0o755);
+    chmodSync(join(dir, '.agents/skills/verify-app/scripts/ok.sh'), 0o755);
+    symlinkSync('../scripts/link-target.sh', join(dir, 'bin/linked-tool'));
+
+    execFileSync('git', ['add', '.'], { cwd: dir });
+
+    chmodSync(join(dir, 'bin/unstaged-chmod.sh'), 0o755);
+    chmodSync(join(dir, 'bin/indexed-exec-no-disk-bit.sh'), 0o644);
+    chmodSync(join(dir, 'scripts/link-target.sh'), 0o755);
+
+    writeFileSync(
+      join(dir, '.agents/skills/verify-app/bin/new-untracked.sh'),
+      '#!/usr/bin/env bash\necho new\n',
+    );
+
+    const result = runIsolated({ rootDir: dir });
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'executable-skill-bins:.agents/skills/verify-app/bin/new-untracked.sh:1',
+        'executable-skill-bins:.agents/skills/verify-app/bin/verify-app.mjs:1',
+        'executable-skill-bins:.agents/skills/verify-app/scripts/run.sh:1',
+        'executable-skill-bins:bin/bad-cli.mjs:1',
+        'executable-skill-bins:bin/linked-tool:1',
+        'executable-skill-bins:bin/unstaged-chmod.sh:1',
+      ],
+    );
+
+    const skillBinViolation = result.violations.find(
+      (v) => v.file === '.agents/skills/verify-app/bin/verify-app.mjs',
+    );
+    assert.match(
+      skillBinViolation.message,
+      /chmod \+x \.agents\/skills\/verify-app\/bin\/verify-app\.mjs/,
+    );
+    assert.match(
+      skillBinViolation.message,
+      /git update-index --chmod=\+x \.agents\/skills\/verify-app\/bin\/verify-app\.mjs/,
+    );
+    assert.match(skillBinViolation.message, /100644/);
+    assert.match(skillBinViolation.message, /executableSkillBins\.allow/);
+
+    const linkViolation = result.violations.find((v) => v.file === 'bin/linked-tool');
+    assert.match(linkViolation.message, /scripts\/link-target\.sh/);
+    assert.match(linkViolation.message, /chmod \+x scripts\/link-target\.sh/);
+
+    execFileSync('git', ['add', 'scripts/link-target.sh'], { cwd: dir });
+    const afterLinkFix = runIsolated({ rootDir: dir });
+    assert.equal(
+      afterLinkFix.violations.some((v) => v.file === 'bin/linked-tool'),
+      false,
+    );
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        executableSkillBins: {
+          allow: [
+            'bin/bad-cli.mjs',
+            'bin/unstaged-chmod.sh',
+            '.agents/skills/verify-app/bin/**',
+            '.agents/skills/verify-app/scripts/run.sh',
+          ],
+        },
+      }),
+    );
+    const allowed = runIsolated({ rootDir: dir });
+    assert.equal(allowed.ok, true, JSON.stringify(allowed.violations, null, 2));
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({
+        executableSkillBins: {
+          paths: ['scripts/**'],
+        },
+      }),
+    );
+    const customPaths = runIsolated({ rootDir: dir });
+    assert.equal(customPaths.ok, false);
+    assert.deepEqual(
+      customPaths.violations.map((v) => `${v.rule}:${v.file}`),
+      ['executable-skill-bins:scripts/local.sh'],
+    );
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ executableSkillBins: { enabled: false } }),
+    );
+    assert.equal(runIsolated({ rootDir: dir }).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('executable-skill-bins validates config shape and enforces git index mode from nested rootDir', () => {
+  const dir = makeTempRepo({
+    'packages/app/bin/run': '#!/usr/bin/env bash\necho run\n',
+  });
+
+  try {
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    chmodSync(join(dir, 'packages/app/bin/run'), 0o755);
+
+    const nestedRes = runIsolated({ rootDir: join(dir, 'packages/app') });
+    assert.equal(nestedRes.ok, false);
+    assert.deepEqual(
+      nestedRes.violations.map((v) => `${v.rule}:${v.file}`),
+      ['executable-skill-bins:bin/run'],
+    );
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ executableSkillBins: { paths: 'bin/**' } }),
+    );
+    assert.throws(() => runIsolated({ rootDir: dir }), /executableSkillBins\.paths/);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ executableSkillBins: { allow: 'bin/bad-cli.mjs' } }),
+    );
+    assert.throws(() => runIsolated({ rootDir: dir }), /executableSkillBins\.allow/);
+
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ executableSkillBins: { enabled: 'yes' } }),
+    );
+    assert.throws(() => runIsolated({ rootDir: dir }), /executableSkillBins\.enabled/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('red test: executable-skill-bins falls back to stat mode outside a git checkout', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'repo-guard-nogit-'));
+
+  try {
+    mkdirSync(join(dir, 'bin'), { recursive: true });
+    mkdirSync(join(dir, '.agents/skills/verify-app/bin'), { recursive: true });
+    writeFileSync(join(dir, 'bin/exec.sh'), '#!/usr/bin/env bash\necho ok\n');
+    chmodSync(join(dir, 'bin/exec.sh'), 0o755);
+    writeFileSync(join(dir, 'bin/non-exec.sh'), '#!/usr/bin/env bash\necho fail\n');
+    chmodSync(join(dir, 'bin/non-exec.sh'), 0o644);
+    writeFileSync(
+      join(dir, '.agents/skills/verify-app/bin/non-exec.mjs'),
+      '#!/usr/bin/env node\nconsole.log(1);\n',
+    );
+    chmodSync(join(dir, '.agents/skills/verify-app/bin/non-exec.mjs'), 0o644);
+    writeFileSync(join(dir, '.agents/skills/verify-app/bin/doctor.yml'), 'ok: true\n');
+
+    const failRes = runIsolated({ rootDir: dir });
+    assert.equal(failRes.ok, false);
+    assert.deepEqual(
+      failRes.violations.map((v) => `${v.rule}:${v.file}:${v.line}`).sort(),
+      [
+        'executable-skill-bins:.agents/skills/verify-app/bin/non-exec.mjs:1',
+        'executable-skill-bins:bin/non-exec.sh:1',
+      ],
+    );
+
+    chmodSync(join(dir, 'bin/non-exec.sh'), 0o755);
+    chmodSync(join(dir, '.agents/skills/verify-app/bin/non-exec.mjs'), 0o755);
+    const passRes = runIsolated({ rootDir: dir });
+    assert.equal(passRes.ok, true, JSON.stringify(passRes.violations, null, 2));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

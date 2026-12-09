@@ -8,6 +8,7 @@ import {
   checkDatedFiles,
   checkDependencyPatches,
   checkEnvExample,
+  checkExecutableSkillBins,
   checkKnipEntries,
   checkLargeFiles,
   checkMarkdownLinks,
@@ -82,6 +83,7 @@ export function runChecks({ rootDir = process.cwd(), configPath, userConfigPath,
     ...checkKnipEntries(files, resolvedRoot, config),
     ...checkEnvExample(files, resolvedRoot, config),
     ...checkDependencyPatches(files, resolvedRoot, config),
+    ...checkExecutableSkillBins(files, resolvedRoot, config),
   ];
 
   return {

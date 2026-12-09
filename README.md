@@ -15,6 +15,7 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 9. `no-blanket-knip-entries`: rejects blanket and prefix-scoped entry wildcards (such as `scripts/*`, `scripts/**`, `scripts/*.mjs`, `scripts/check-*.mjs`, `server/*.mjs`, `plugins/*.js`, `e2e/*.{ts,mjs}`) in `knip.json`, `.knip.json`, and `package.json#knip` under `knipEntries.dirs` (default `["scripts", "server", "plugins", "e2e"]`), since catch-all entry globs hide dead scripts and unused helper exports from Knip. Explicit paths, test/spec/declaration globs (`*.test.*`, `*.spec.*`, `*.d.*`), suffix-scoped globs (`e2e/*.e2e.ts`, `e2e/*.config.ts`), negations, and framework routing globs pass. Allowlist deliberate exceptions under `knipEntries.allow`.
 10. `no-unused-env-example`: rejects active `KEY=...` entries in `.env.example` files (`**/.env.example`, `**/.env.*.example`, `**/*.env.example` by default) that are not referenced on whole-identifier boundaries in repository code, scripts, workflows, or config (excluding docs, `.env*` files, `.agents/**`, and `render.yaml`). Commented-out keys are ignored. Allowlist SDK-read keys (such as `SENTRY_ORG`) under `envExample.allow` or skip files under `envExample.ignore`.
 11. `dependency-patches`: rejects `patches/*.patch` files and `package.json#pnpm.patchedDependencies` (or `pnpm-workspace.yaml#patchedDependencies`) entries not allowlisted under `dependencyPatches.allow` in `repo-guard.json`, and flags stale allowlist entries pointing to missing patch files. Repos that retain pnpm patches should pair this with `pnpm install --frozen-lockfile --lockfile-only --offline` in their local `check` script to catch stale lockfile hashes.
+12. `executable-skill-bins`: requires git index mode `100755` (falling back to filesystem execute bits outside a git checkout or for untracked files) on every shebang (`#!`) script under `executableSkillBins.paths` (default `["bin/**", ".agents/skills/*/{bin,scripts}/**"]`). Non-shebang files such as YAML configs are ignored. Allowlist exceptions under `executableSkillBins.allow`.
 
 ## Install
 
@@ -106,6 +107,11 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
         "reason": "Fixes TLS SNI handling until upstream merges the fix."
       }
     ]
+  },
+  "executableSkillBins": {
+    "enabled": true,
+    "paths": ["bin/**", ".agents/skills/*/{bin,scripts}/**"],
+    "allow": []
   }
 }
 ```

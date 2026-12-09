@@ -1,5 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
-import { extname, posix, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import { extname, posix, relative, resolve } from 'node:path';
 import { compileGlobs, matchesAny, normalizePath } from './glob.mjs';
 import {
   detectShebangExt,
@@ -841,6 +842,131 @@ export function checkDependencyPatches(files, rootDir, config) {
         1,
         `Stale dependencyPatches.allow entry "${entry.path}" points to a missing file. Remove it from repo-guard.json.`,
       );
+    }
+  }
+
+  return violations;
+}
+
+function hasShebang(fullPath) {
+  let fd;
+  try {
+    fd = openSync(fullPath, 'r');
+    const buf = Buffer.alloc(2);
+    const bytesRead = readSync(fd, buf, 0, 2, 0);
+    return bytesRead === 2 && buf[0] === 0x23 && buf[1] === 0x21;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function isExecutableOnDisk(fullPath) {
+  try {
+    return (statSync(fullPath).mode & 0o111) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+function readGitIndexModes(rootDir) {
+  try {
+    const out = execFileSync('git', ['ls-files', '-s', '-z'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const modes = new Map();
+    for (const entry of out.split('\0')) {
+      if (!entry) continue;
+      const tab = entry.indexOf('\t');
+      if (tab === -1) continue;
+      const [mode, , stage] = entry.slice(0, tab).split(' ');
+      const filePath = normalizePath(entry.slice(tab + 1));
+      if (stage === '0' || stage === '2' || !modes.has(filePath)) {
+        modes.set(filePath, mode);
+      }
+    }
+    return modes;
+  } catch {
+    return null;
+  }
+}
+
+function safeRealpath(targetPath) {
+  try {
+    return realpathSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function resolveTrackedTarget(rel, full, rootReal, gitModes) {
+  const mode = gitModes.get(rel);
+  if (mode !== '120000') return { rel, mode };
+  if (!rootReal) return { rel, mode: undefined };
+  const targetReal = safeRealpath(full);
+  if (!targetReal) return { rel, mode: undefined };
+  const targetRel = normalizePath(relative(rootReal, targetReal));
+  if (
+    targetRel &&
+    targetRel !== '..' &&
+    !targetRel.startsWith('../') &&
+    gitModes.has(targetRel)
+  ) {
+    return { rel: targetRel, mode: gitModes.get(targetRel) };
+  }
+  return { rel, mode: undefined };
+}
+
+export function checkExecutableSkillBins(files, rootDir, config) {
+  if (!config.executableSkillBins.enabled) return [];
+  const targetGlobs = compileGlobs(config.executableSkillBins.paths);
+  const allowGlobs = compileGlobs(config.executableSkillBins.allow);
+
+  const candidates = [];
+  for (const file of files) {
+    const rel = normalizePath(file);
+    if (!matchesAny(rel, targetGlobs) || matchesAny(rel, allowGlobs)) continue;
+    const full = resolve(rootDir, rel);
+    if (!hasShebang(full)) continue;
+    candidates.push({ rel, full });
+  }
+
+  if (candidates.length === 0) return [];
+
+  const gitModes = readGitIndexModes(rootDir);
+  const rootReal = gitModes ? safeRealpath(rootDir) : null;
+  const checkDiskBit = process.platform !== 'win32';
+  const violations = [];
+
+  for (const { rel, full } of candidates) {
+    if (gitModes !== null && gitModes.has(rel)) {
+      const resolved = resolveTrackedTarget(rel, full, rootReal, gitModes);
+      if (resolved.mode !== undefined) {
+        if (resolved.mode !== '100755') {
+          const targetLabel =
+            resolved.rel === rel ? rel : `${rel} (target ${resolved.rel})`;
+          violations.push({
+            rule: 'executable-skill-bins',
+            file: rel,
+            line: 1,
+            message: `Shebang script ${targetLabel} has git mode ${resolved.mode} (expected 100755). Run "chmod +x ${resolved.rel}" and stage it, or run "git update-index --chmod=+x ${resolved.rel}" (or allowlist under executableSkillBins.allow in repo-guard.json).`,
+          });
+        }
+        continue;
+      }
+    }
+
+    if (checkDiskBit && !isExecutableOnDisk(full)) {
+      violations.push({
+        rule: 'executable-skill-bins',
+        file: rel,
+        line: 1,
+        message: `Shebang script ${rel} is not executable. Run "chmod +x ${rel}" (or allowlist under executableSkillBins.allow in repo-guard.json).`,
+      });
     }
   }
 
