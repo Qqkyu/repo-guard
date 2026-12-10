@@ -4,7 +4,7 @@ Zero-dependency Node.js CLI for repository hygiene checks.
 
 ## Checks
 
-1. `no-comments`: rejects code comments in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`, `.astro`, `.css`, `.scss`, `.py` (including docstrings, except module docstrings when `__doc__` is referenced), `.sh`, and extensionless shebang scripts (shell, Python, Node/Deno/Bun). Optional YAML (`.yml`, `.yaml`) comment scanning is available via `comments.extraExtensions`. Allows shebangs, tool directives (`eslint-*`, `@ts-*`, `noqa`, `type: ignore`, `shellcheck`, `yaml-language-server:`, etc.), and individual comments listed in `comments.allow`.
+1. `no-comments`: rejects code comments in `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`, `.astro`, `.css`, `.scss`, `.py` (including docstrings, except module docstrings when `__doc__` is referenced), `.sh`, `.yml`, `.yaml`, and extensionless shebang scripts (shell, Python, Node/Deno/Bun). Allows shebangs, tool directives (`eslint-*`, `@ts-*`, `noqa`, `type: ignore`, `shellcheck`, `yaml-language-server:`, etc.), and individual comments listed in `comments.allow`.
 2. `no-dated-files`: rejects dated filenames (`YYYY-MM-DD`, `YYYYMMDD`, or `YYYY-MM`) outside allowlisted globs (`**/migrations/**` by default).
 3. `no-personal-leaks`: rejects agent-ops and dump paths (`**/agent-notes.md`, `**/agent-notes/**`, `**/HANDOFF.md`, `**/handoff/**`, `**/resume-note.md`, `**/council/**`, `.impeccable/**`, `**/research/**`, `docs/audits/**`, `docs/plans/**`, `docs/agents/**`, `docs/adr/**`, `docs/ideas.md`, `**/poc/**`, `**/*-poc/**`, `**/research_notes/**`) and local machine, council scratch, tracker, or harness references (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, `/tmp/*council*`, `linear.app/`, `OpenChamber`, `T3 Code`), plus any configured `forbiddenWords` or `extraPatterns`.
 4. `thin-agents-md`: checks that `**/AGENTS.md` and `**/CLAUDE.md` stay at or under 30 lines and contain no fenced code blocks.
@@ -41,7 +41,7 @@ Add an optional `repo-guard.json` at the repository root to override defaults or
   "comments": {
     "enabled": true,
     "ignore": ["vendor/**"],
-    "extraExtensions": [".yml", ".yaml"],
+    "extraExtensions": [],
     "allow": [
       {
         "file": "src/auth.ts",

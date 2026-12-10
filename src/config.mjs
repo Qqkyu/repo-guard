@@ -30,6 +30,8 @@ export const DEFAULT_CONFIG = {
       '.scss',
       '.py',
       '.sh',
+      '.yml',
+      '.yaml',
     ],
     extraExtensions: [],
     allow: [],

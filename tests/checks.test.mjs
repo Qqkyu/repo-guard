@@ -85,7 +85,8 @@ test('clean repository passes all checks', () => {
       'sys.exit(__doc__)',
       '',
     ].join('\n'),
-    '.github/workflows/ci.yml': '# workflow comment allowed when yaml is not opted in\nname: CI\n',
+    '.github/workflows/ci.yml':
+      '# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json\nname: CI\n',
     'supabase/migrations/20261204120000_init.sql': 'select 1;\n',
     'docs/urls.md': 'See https://example.com/home/2026/news and https://example.com/Users/profile\n',
     'docs/ticket.md': [
@@ -105,7 +106,7 @@ test('clean repository passes all checks', () => {
   }
 });
 
-test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell comments', () => {
+test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, shell, and YAML comments by default', () => {
   const dir = makeTempRepo({
     'src/a.js': 'const a = 1; // explain\n',
     'src/m.mts': 'export const m = 1; // mts note\n',
@@ -118,6 +119,9 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
     'bin/extless-sh': '#!/usr/bin/env bash\n# bad shell comment\necho ok\n',
     'bin/extless-py': '#!/usr/bin/env python3\n"""bad docstring"""\nprint(1)\n',
     'bin/extless-js': '#!/usr/bin/env node\n// bad js comment\nconsole.log(1);\n',
+    '.agents/skills/verify-app/flows/open-privacy.yaml':
+      '# Opens the privacy policy.\nappId: com.example.app\n---\n- tapOn: "Privacy"\n',
+    '.github/workflows/ci.yml': '# workflow comment\nname: CI\n',
   });
 
   try {
@@ -129,6 +133,8 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
     assert.deepEqual(
       result.violations.map((v) => `${v.rule}:${v.file}`).sort(),
       [
+        'no-comments:.agents/skills/verify-app/flows/open-privacy.yaml',
+        'no-comments:.github/workflows/ci.yml',
         'no-comments:bin/extless-js',
         'no-comments:bin/extless-py',
         'no-comments:bin/extless-sh',
@@ -147,7 +153,7 @@ test('red test: no-comments fails on JS, MTS, CTS, CSS, Astro, Python, and shell
   }
 });
 
-test('red test: opt-in YAML comment scanning via comments.extraExtensions and per-comment allowlist', () => {
+test('red test: default YAML comment directives, comments.ignore, comments.extraExtensions compatibility, and per-comment allowlist', () => {
   const dir = makeTempRepo({
     '.maestro/flow.yml': [
       '# yaml-language-server: $schema=https://example.com/schema.json',
@@ -156,6 +162,7 @@ test('red test: opt-in YAML comment scanning via comments.extraExtensions and pe
       '',
     ].join('\n'),
     '.github/workflows/ci.yml': '# ignored workflow comment\nname: CI\n',
+    'render.yaml': '# Approved blueprint note.\nservices: []\n',
     'src/auth.ts': [
       '// Safari drops SameSite cookies on redirect.',
       'export const ok = true;',
@@ -178,6 +185,10 @@ test('red test: opt-in YAML comment scanning via comments.extraExtensions and pe
         extraExtensions: ['.yml', '.yaml'],
         ignore: ['.github/**'],
         allow: [
+          {
+            file: 'render.yaml',
+            text: 'Approved blueprint note.',
+          },
           {
             file: 'src/auth.ts',
             text: 'Safari drops SameSite cookies on redirect.',
@@ -638,6 +649,7 @@ test('red test: ci-main-only fails on PR, every-branch, and non-main push trigge
     '.github/workflows/legacy/old.yml': 'on: pull_request\n',
     '.github/workflows/labeler.yml': 'on: pull_request\n',
     'repo-guard.json': JSON.stringify({
+      comments: { enabled: false },
       ciTriggers: { allow: ['.github/workflows/labeler.yml'] },
     }),
   });
@@ -673,12 +685,18 @@ test('red test: ci-main-only fails on PR, every-branch, and non-main push trigge
     }
     writeFileSync(
       join(dir, 'repo-guard.json'),
-      JSON.stringify({ ciTriggers: { branches: ['main', 'feature/**'], allow: ['**/labeler.yml'] } }),
+      JSON.stringify({
+        comments: { enabled: false },
+        ciTriggers: { branches: ['main', 'feature/**'], allow: ['**/labeler.yml'] },
+      }),
     );
     const customBranches = runIsolated({ rootDir: dir });
     assert.equal(customBranches.ok, true, JSON.stringify(customBranches.violations, null, 2));
 
-    writeFileSync(join(dir, 'repo-guard.json'), JSON.stringify({ ciTriggers: { enabled: false } }));
+    writeFileSync(
+      join(dir, 'repo-guard.json'),
+      JSON.stringify({ comments: { enabled: false }, ciTriggers: { enabled: false } }),
+    );
     assert.equal(runIsolated({ rootDir: dir }).ok, true);
 
     writeFileSync(join(dir, 'repo-guard.json'), JSON.stringify({ ciTriggers: { branches: 'main' } }));
