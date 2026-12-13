@@ -706,7 +706,7 @@ test('red test: ci-main-only fails on PR, every-branch, and non-main push trigge
   }
 });
 
-test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e wildcards and allows explicit, test, and framework globs', () => {
+test('no-blanket-knip-entries rejects blanket wildcards in default directories and respects overrides', () => {
   const dir = makeTempRepo({
     'knip.json': JSON.stringify(
       {
@@ -738,7 +738,7 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e
       {
         name: 'fixture',
         knip: {
-          entry: ['scripts/**'],
+          entry: ['scripts/**', 'bin/*.mjs', '.agents/skills/*/bin/*.ts', 'bin/cli.mjs'],
         },
       },
       null,
@@ -760,6 +760,8 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e
         'no-blanket-knip-entries:knip.json:7',
         'no-blanket-knip-entries:knip.json:8',
         'no-blanket-knip-entries:package.json:5',
+        'no-blanket-knip-entries:package.json:6',
+        'no-blanket-knip-entries:package.json:7',
       ],
     );
 
@@ -782,6 +784,8 @@ test('red test: no-blanket-knip-entries catches blanket script/server/plugin/e2e
             'server/*.mjs',
             '.agents/skills/*/scripts/*.mjs',
             'scripts/**',
+            'bin/*.mjs',
+            '.agents/skills/*/bin/*.ts',
           ],
         },
       }),
